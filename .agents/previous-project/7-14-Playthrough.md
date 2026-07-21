@@ -14,8 +14,7 @@ Do an extensive, deep verification on the Metal backend and re-verify these thin
 Currently, it plays nicely (with sound and controls) but the frame renders black. Form a hypothesis as to why and report back. Reason deeply. 
 But do the Metal graphics verification first. 
 
-## **Model**
-
+## **Model** (`deepseek-v4-flash-free` • 5m13s • 4.8k out)
 <think>
   The user wants me to:
   1. Read LOG.log and LOG2.log in the test directory
@@ -1579,12 +1578,6 @@ tool: read  (call_01_Irdp3lTn7Kx71EnA746x4040)
     (End of file - total 145 lines)
     </content>
   </tool>
-</think>
-
-
-## **Model**
-
-<think>
   Let me analyze both logs carefully.
 
   **LOG.log** (first run, ~78 lines shown):
@@ -1687,6 +1680,11 @@ tool: read  (call_01_Irdp3lTn7Kx71EnA746x4040)
   The render passes might encode correctly but produce black due to missing or incorrect resource bindings (all textures/buffers bound as null/zero).
 
   Let me now do the deep verification the user asked for by examining the actual Metal backend code.
+</think>
+
+Let me now deeply examine the Metal backend code to verify SPIR-V compilation and rendering.
+
+<think>
   <tool>
 tool: task  (call_00_xTy6VRYqjUHRnN3st0tO3169)
     prompt:
@@ -1708,13 +1706,14 @@ tool: task  (call_00_xTy6VRYqjUHRnN3st0tO3169)
 
     Be thorough - read every file completely.
   </tool>
-
-    <subagent session="ses_0a0bd769effepq6SwGTBdC9ApQ">
-    # Analyze SPIRV-Cross compilation (@general subagent)
-    - date: 2026-07-14 14:13
-    - agent: general · `deepseek-v4-flash-free`
+  <subagent session="ses_0a0bd769effepq6SwGTBdC9ApQ" name="Analyze SPIRV-Cross compilation" type="general">
+  # Analyze SPIRV-Cross compilation (@general subagent)
+  - date: 2026-07-14 14:13
+  - agent: general · `deepseek-v4-flash-free`
+  - 54.7s • 4.2k out
 
     ## **User**
+
     You are analyzing the Metal backend shader compilation pipeline in /Volumes/thinkplus/Code/Ryujinx. 
 
     Read the following files and report their FULL content back to me. I need every line:
@@ -1733,7 +1732,7 @@ tool: task  (call_00_xTy6VRYqjUHRnN3st0tO3169)
 
     Be thorough - read every file completely.
 
-    ## **Model**
+    ## **Model** (`deepseek-v4-flash-free` • 54.7s • 4.2k out)
     <think>
       The user wants me to read several files related to the Metal backend shader compilation pipeline. Let me read all of them in parallel.
       <tool>
@@ -2696,14 +2695,14 @@ tool: read  (call_03_c2SvAFTPTdxpiqXw7JM24607)
         (End of file - total 367 lines)
         </content>
       </tool>
-    </think>
-
-
-    ## **Model**
-    <think>
       The user asked me to read these files and report their full content, along with identifying key locations. Let me now read the additional files that are relevant - Constants.cs and the helper .metal shaders to understand the binding indices.
 
       Let me also look at the EncoderStateManager to understand how bindings are done, and the Pipeline for context. But the user already asked me to focus on the specific files. Let me also check if there's a Constants.cs referenced.
+    </think>
+
+    Now let me also read `Constants.cs` for the binding index definitions referenced throughout, and check the helper `.metal` shaders for entry point names:
+
+    <think>
       <tool>
 tool: read  (call_00_xESkgLF8kP9dbWzz6fzs5894)
       input:
@@ -2768,11 +2767,6 @@ tool: glob  (call_01_LfROmYrmzxxr3ClswKMQ1890)
       output:
         No files found
       </tool>
-    </think>
-    Now let me also read `Constants.cs` for the binding index definitions referenced throughout, and check the helper `.metal` shaders for entry point names:
-
-    ## **Model**
-    <think>
       The glob for `.metal` files didn't find anything - that makes sense since the helper shaders are likely compiled into the assembly as embedded resources. Let me look for them.
       <tool>
 tool: glob  (call_00_1iCvuKly5TF0UU3Qqrbe3872)
@@ -2827,12 +2821,12 @@ tool: grep  (call_01_S69iM2YfPO4C7EjgNvid6021)
           Line 31:       <EmbeddedResource Include="Shaders\StencilBlitMs.metal" />
 
       </tool>
+      Let me read a few of the .metal shader files to see the entry point names and binding conventions used in the helper shaders.
     </think>
 
+    Let me read a few representative helper shaders and also the HelperShader.cs that loads them:
 
-    ## **Model**
     <think>
-      Let me read a few of the .metal shader files to see the entry point names and binding conventions used in the helper shaders.
       <tool>
 tool: read  (call_00_nwtwi8Hq9boFdMAcFg3E8203)
       input:
@@ -3137,12 +3131,12 @@ tool: read  (call_05_6rRowoOs57mVwos0EBhw0315)
         (End of file - total 47 lines)
         </content>
       </tool>
-    </think>
-    Let me read a few representative helper shaders and also the HelperShader.cs that loads them:
-
-    ## **Model**
-    <think>
       The user wants me to also find the places where CONSTANT_BUFFERS_INDEX and STORAGE_BUFFERS_INDEX are defined as preprocessor macros. These are used in the .metal shader files as `[[buffer(CONSTANT_BUFFERS_INDEX)]]`. Let me search for where these are defined.
+    </think>
+
+    Now let me find where the `CONSTANT_BUFFERS_INDEX` and `STORAGE_BUFFERS_INDEX` preprocessor macros are defined for the `.metal` shaders, and look at `HelperShader.cs`:
+
+    <think>
       <tool>
 tool: grep  (call_00_lwdHtcJR4KEInozi8hyJ6619)
       input:
@@ -4079,13 +4073,9 @@ tool: read  (call_01_GeJPRoyxZeJUQo54aARW1790)
         (End of file - total 867 lines)
         </content>
       </tool>
-    </think>
-    Now let me find where the `CONSTANT_BUFFERS_INDEX` and `STORAGE_BUFFERS_INDEX` preprocessor macros are defined for the `.metal` shaders, and look at `HelperShader.cs`:
-
-    ## **Model**
-    <think>
       Now I have all the files the user asked for. Let me compile a thorough analysis of every location they asked about. Let me organize the report.
     </think>
+
     Here is the complete report of all four files, plus the supporting files (`Constants.cs`, `HelperShader.cs`, sample `.metal` shaders).
 
     ---
@@ -4348,7 +4338,7 @@ tool: read  (call_01_GeJPRoyxZeJUQo54aARW1790)
     | **Entry point names** | SPIRV-Cross renames `main` → `vertexMain`/`fragmentMain`/`kernelMain` | `SpirvCompiler.cs:98-114`, `Program.cs:96-102` |
     | **Metal library compilation** | `device.NewLibrary(NSString(msl), compileOptions, callback)` with `MTLLanguageVersion.Version31` | `Program.cs:70` |
     | **SPIRV-Cross serialization** | `lock (_compileLock)` | `SpirvCompiler.cs:42` |
-    </subagent>
+  </subagent>
   <tool>
 tool: task  (call_01_2hQX5MrCdSmhFqJ8E4VD2670)
     prompt:
@@ -4374,13 +4364,14 @@ tool: task  (call_01_2hQX5MrCdSmhFqJ8E4VD2670)
 
     Be extremely thorough.
   </tool>
-
-    <subagent session="ses_0a0bd6b74ffeQRYMjAC0H3nReX">
-    # Analyze Metal presentation pipeline (@general subagent)
-    - date: 2026-07-14 14:13
-    - agent: general · `deepseek-v4-flash-free`
+  <subagent session="ses_0a0bd6b74ffeQRYMjAC0H3nReX" name="Analyze Metal presentation pipeline" type="general">
+  # Analyze Metal presentation pipeline (@general subagent)
+  - date: 2026-07-14 14:13
+  - agent: general · `deepseek-v4-flash-free`
+  - 1m29s • 6.6k out
 
     ## **User**
+
     You are analyzing the Metal backend presentation pipeline in /Volumes/thinkplus/Code/Ryujinx.
 
     Read the following files and report their FULL content back to me:
@@ -4403,7 +4394,7 @@ tool: task  (call_01_2hQX5MrCdSmhFqJ8E4VD2670)
 
     Be extremely thorough.
 
-    ## **Model**
+    ## **Model** (`deepseek-v4-flash-free` • 1m29s • 6.6k out)
     <think>
       The user wants me to read several files related to the Metal backend presentation pipeline and trace the flow. Let me read all the requested files.
       <tool>
@@ -6277,12 +6268,12 @@ tool: read  (call_06_xydYPUcaai43G0BYx4w18549)
         (End of file - total 170 lines)
         </content>
       </tool>
+      Let me also look at Pipeline.Present to see how the drawable is actually presented (the call to pipeline.Present at the end of Window.Present).
     </think>
 
+    Now let me read the `Pipeline.Present` method to see how the drawable is actually presented to the screen:
 
-    ## **Model**
     <think>
-      Let me also look at Pipeline.Present to see how the drawable is actually presented (the call to pipeline.Present at the end of Window.Present).
       <tool>
 tool: grep  (call_00_iibJQhQWC05RPtJbhLlG4080)
       input:
@@ -6314,11 +6305,6 @@ tool: grep  (call_01_FPOTUoXkSxJGcynHGJUh2206)
           Line 159:             Cbs.CommandBuffer.PresentDrawable(drawable);
 
       </tool>
-    </think>
-    Now let me read the `Pipeline.Present` method to see how the drawable is actually presented to the screen:
-
-    ## **Model**
-    <think>
       Let me read the Pipeline.cs file to see the Present method.
       <tool>
 tool: read  (call_00_zxy2zAhzZVVx4LYwPscY2405)
@@ -6400,11 +6386,6 @@ tool: grep  (call_01_EBUAN4ZUoB1hsqlzq7zy0590)
           Line 56:         public void Present(ITexture texture, ImageCrop crop, Action swapBuffersCallback)
 
       </tool>
-    </think>
-
-
-    ## **Model**
-    <think>
       Now I have all the pieces. Let me trace the full presentation flow:
 
       1. **How does `Present()` get called?**
@@ -6444,11 +6425,6 @@ tool: grep  (call_01_vKfxCEH8jygjS5wRDZpt5609)
           Line 24:             renderer.Window.Present(command._texture.Get(threaded)?.Base, command._crop, command._swapBuffersCallback.Get(threaded));
 
       </tool>
-    </think>
-
-
-    ## **Model**
-    <think>
       Now let me trace the full flow:
 
       1. `WindowBase.Render()` line 314: `Device.PresentFrame(SwapBuffers)` where `SwapBuffers` is the abstract method in `WindowBase`
@@ -6490,11 +6466,6 @@ tool: grep  (call_01_UIctauphZdBHAC5T7pkh9439)
           Line 20:         public unsafe void Present(ITexture texture, ImageCrop crop, Action swapBuffersCallback)
 
       </tool>
-    </think>
-
-
-    ## **Model**
-    <think>
       So `IWindow.Present` has three params: `(ITexture texture, ImageCrop crop, Action swapBuffersCallback)`.
 
       But `Switch.PresentFrame(Action)` does `Gpu.Window.Present(swapBuffersCallback)` — only one argument? That can't compile unless it's a different `Present` overload. Let me check the GPU class.
@@ -6520,11 +6491,6 @@ tool: grep  (call_00_2bchuLvqsGzuyXKVC0cz4054)
           Line 241:                 _context.Renderer.Window.Present(texture.HostTexture, crop, swapBuffersCallback);
 
       </tool>
-    </think>
-
-
-    ## **Model**
-    <think>
       So the flow is:
       1. `Switch.PresentFrame(swapBuffersCallback)` → calls `Gpu.Window.Present(swapBuffersCallback)` (the GPU window)
       2. The GPU Window class (in `Ryujinx.Graphics.Gpu/Window.cs`) calls `_context.Renderer.Window.Present(texture, crop, swapBuffersCallback)` on the IWindow interface
@@ -6581,11 +6547,6 @@ tool: read  (call_00_Fr1DgBkZOqvXzBp4kwTC6150)
         (Showing lines 220-249 of 271. Use offset=250 to continue.)
         </content>
       </tool>
-    </think>
-
-
-    ## **Model**
-    <think>
       Now I have a complete picture of the flow. Let me compile the comprehensive analysis for the user.
 
       Here's the complete flow:
@@ -6631,6 +6592,7 @@ tool: read  (call_00_Fr1DgBkZOqvXzBp4kwTC6150)
 
       I have all the information. Let me present it comprehensively.
     </think>
+
     Now I have the complete picture. Here is the full analysis:
 
     ---
@@ -7193,7 +7155,7 @@ tool: read  (call_00_Fr1DgBkZOqvXzBp4kwTC6150)
     | No autorelease pool | entire Metal backend | Latent memory leak (objects accumulate unreleased) |
     | `MetalWindow.SwapBuffers()` empty | `MetalWindow.cs:92` | Works by design (Pipeline commits via PresentDrawable) but differs from OpenGL/Vulkan pattern |
     | Bounds set by `setBounds:` but may be overridden by SDL | `MetalWindow.cs:64` | If SDL headless window's Metal view has no backing size, the layer ignores `setDrawableSize` |
-    </subagent>
+  </subagent>
   <tool>
 tool: task  (call_02_XAOxmuo835P17IBsh6Sr8391)
     prompt:
@@ -7218,13 +7180,14 @@ tool: task  (call_02_XAOxmuo835P17IBsh6Sr8391)
 
     Be extremely thorough - read every line.
   </tool>
-
-    <subagent session="ses_0a0bd6128ffeLw7bHM3iG9zr4w">
-    # Analyze Metal encoder and binding (@general subagent)
-    - date: 2026-07-14 14:13
-    - agent: general · `deepseek-v4-flash-free`
+  <subagent session="ses_0a0bd6128ffeLw7bHM3iG9zr4w" name="Analyze Metal encoder and binding" type="general">
+  # Analyze Metal encoder and binding (@general subagent)
+  - date: 2026-07-14 14:13
+  - agent: general · `deepseek-v4-flash-free`
+  - 54.1s • 3.0k out
 
     ## **User**
+
     You are analyzing the Metal backend command encoding and resource binding in /Volumes/thinkplus/Code/Ryujinx.
 
     Read the following files and report their FULL content back to me:
@@ -7246,7 +7209,7 @@ tool: task  (call_02_XAOxmuo835P17IBsh6Sr8391)
 
     Be extremely thorough - read every line.
 
-    ## **Model**
+    ## **Model** (`deepseek-v4-flash-free` • 54.1s • 3.0k out)
     <think>
       The user wants me to read 7 files from the Metal backend. Let me read all of them in parallel.
       <tool>
@@ -10977,12 +10940,12 @@ tool: read  (call_06_XzDyfggUrdkCi8RPAgwgvGua)
         (End of file - total 237 lines)
         </content>
       </tool>
+      The user wants me to read the rest of EncoderStateManager.cs (it was capped at line 1330). Let me read the remaining portion.
     </think>
 
+    The EncoderStateManager was capped at line 1330. Let me read the rest:
 
-    ## **Model**
     <think>
-      The user wants me to read the rest of EncoderStateManager.cs (it was capped at line 1330). Let me read the remaining portion.
       <tool>
 tool: read  (call_00_fRxlBAdMalyYVADjYjbDzDtL)
       input:
@@ -11483,13 +11446,9 @@ tool: read  (call_00_fRxlBAdMalyYVADjYjbDzDtL)
         (End of file - total 1815 lines)
         </content>
       </tool>
-    </think>
-    The EncoderStateManager was capped at line 1330. Let me read the rest:
-
-    ## **Model**
-    <think>
       The user asked me to read all 7 files and report their full content. I've now read all of them. Let me present a thorough analysis of the resource binding flow.
     </think>
+
     Here is the complete content of all 7 files. Here's my analysis of the resource binding flow:
 
     ---
@@ -11593,14 +11552,7 @@ tool: read  (call_00_fRxlBAdMalyYVADjYjbDzDtL)
     9. **`AddressForBuffer`** (line 1151) returns `IntPtr.Zero` if `autoBuffer` is null — handled by `continue` in the caller.
 
     All 7 files have been read in full. The complete source is above.
-    </subagent>
-</think>
-
-Let me now deeply examine the Metal backend code to verify SPIR-V compilation and rendering.
-
-## **Model**
-
-<think>
+  </subagent>
   Now I have a very thorough picture of the Metal backend. Let me now go read the critical files myself for the exact parts I need to verify, and then form my hypotheses.
 
   Key findings from the three subagent reports:
@@ -11741,6 +11693,11 @@ Let me now deeply examine the Metal backend code to verify SPIR-V compilation an
   But wait, I need to verify the actual check. Maybe the check is `mIdx.Buffer == 0` skip only for buffers and NOT for textures. Let me read the actual code.
 
   OK let me just go read the actual EncoderStateManager.cs file to verify the index-zero skipping issue.
+</think>
+
+Let me verify the critical index-zero check issue in the encoder state manager by reading the actual binding code.
+
+<think>
   <tool>
 tool: grep  (call_00_ZVQjYJfSSaiHxFjWv5ln6215)
   input:
@@ -11881,18 +11838,16 @@ tool: grep  (call_01_KBxKQhul0NgfjcAc9jPl6742)
       Line 1787:                                     if (program.BindingMap.Compute.TryGetValue(((int)setIndex, segment.Binding), out MslIndex mIdx) && mIdx.Texture != 0)
 
   </tool>
-</think>
-
-Let me verify the critical index-zero check issue in the encoder state manager by reading the actual binding code.
-
-## **Model**
-
-<think>
   Confirmed! Every single texture/sampler binding has a `mIdx.Texture != 0` or `mIdx.Sampler != 0` check. The MslBindingMap assigns textures starting at index 0, and these checks skip index 0.
 
   Let me verify by reading the beginning of the EncoderStateManager.UpdateAndBind to see the complete flow for textures, and also read the MslBindingMap builder to confirm how texture indices are assigned.
 
   Let me read the relevant parts of the encoder state manager to understand the full context of the texture binding logic, and then read MslBindingMap to see how indices 0 are assigned.
+</think>
+
+Confirmed — EVERY texture and sampler binding check skips index 0. Let me read the exact binding assignment and the MslBindingMap to confirm the root cause.
+
+<think>
   <tool>
 tool: read  (call_00_ZNV5guCqksajLV0iX18z4982)
   input:
@@ -12206,13 +12161,6 @@ tool: read  (call_02_8up2bIt1xaLEv5dxWPOl7952)
     (Showing lines 1200-1319 of 1815. Use offset=1320 to continue.)
     </content>
   </tool>
-</think>
-
-Confirmed — EVERY texture and sampler binding check skips index 0. Let me read the exact binding assignment and the MslBindingMap to confirm the root cause.
-
-## **Model**
-
-<think>
   Now I have the full picture. Let me trace through the logic:
 
   **MslBindingMap.Build():**
@@ -12300,6 +12248,11 @@ Confirmed — EVERY texture and sampler binding check skips index 0. Let me read
   Let me also think about the `mIdx.Buffer != 0` in compute. `cBuf = 0`, so the first compute buffer resource would get index 0 and be skipped. This would break compute shaders.
 
   Now, before I declare this as the root cause, let me also think about whether the `RebindRenderState` code path (which actually applies bindings to the encoder) would even use index 0 bindings if they WERE added to the bindings list. Let me check line 250+ in RebindRenderState.
+</think>
+
+Let me verify how the bindings in `RebindRenderState` are consumed, and check the compute buffer path too.
+
+<think>
   <tool>
 tool: read  (call_00_7CezXEWWvVTvwOlI6Xri6438)
   input:
@@ -12432,13 +12385,6 @@ tool: grep  (call_01_uniceH59DcYDmAOt7pmq6461)
       Line 319:                 renderCommandEncoder.SetFragmentTexture(tex.Texture, tex.Binding);
 
   </tool>
-</think>
-
-Let me verify how the bindings in `RebindRenderState` are consumed, and check the compute buffer path too.
-
-## **Model**
-
-<think>
   Good. The `RebindRenderState` method shows that bindings in `VertexTextures`, `FragmentTextures`, `VertexSamplers`, `FragmentSamplers` are directly applied with their `.Binding` value as the Metal texture/sampler index. So the bindings that were correctly added with index 0 would be applied at index 0 — which is the correct behavior.
 
   The only thing preventing texture/sampler index 0 bindings from being added is the `mIdx.Texture != 0` and `mIdx.Sampler != 0` checks in `UpdateAndBind`.
@@ -12453,6 +12399,11 @@ Let me verify how the bindings in `RebindRenderState` are consumed, and check th
   Let me now write up my analysis.
 
   Actually, wait. Before I finalize, let me also check one more thing. The `SetDrawableSize` P/Invoke and whether the NSRect vs CGSize issue was correctly fixed. Let me check the current state of `MetalWindow.cs` and `ObjCNative.cs`.
+</think>
+
+Let me verify the current state of the drawable fix and check whether `setBounds` is called before `setDrawableSize` at the right time.
+
+<think>
   <tool>
 tool: read  (call_00_7RXhOfy5dWobommnfzOL4477)
   input:
@@ -12709,13 +12660,6 @@ tool: read  (call_02_theI489ciQV0JRNNb7AP6946)
     (Showing lines 40-129 of 231. Use offset=130 to continue.)
     </content>
   </tool>
-</think>
-
-Let me verify the current state of the drawable fix and check whether `setBounds` is called before `setDrawableSize` at the right time.
-
-## **Model**
-
-<think>
   Now I have the full picture. Let me analyze the drawable issue:
 
   1. **MetalWindow.InitializeWindowRenderer** (line 63-65):
@@ -12786,6 +12730,11 @@ Let me verify the current state of the drawable fix and check whether `setBounds
   Actually wait, for a render pass, Metal's default `loadAction` is `DontCare` (which means undefined — could be black, could be garbage). If the set render target has `LoadAction.Load` or `LoadAction.Clear` to clear to black, AND then all fragments are black, the result is 100% black frame.
 
   Let me check how render pass load actions are set up in the Metal backend.
+</think>
+
+Let me verify how render pass load actions are configured — this determines whether cleared areas would be visible.
+
+<think>
   <tool>
 tool: grep  (call_00_3QQ5yO55ANJgFhJoBgGX0461)
   input:
@@ -12954,13 +12903,6 @@ tool: read  (call_01_8tS54xY4ECY8sKwGsrCw3601)
     (Showing lines 100-199 of 1815. Use offset=200 to continue.)
     </content>
   </tool>
-</think>
-
-Let me verify how render pass load actions are configured — this determines whether cleared areas would be visible.
-
-## **Model**
-
-<think>
   Now I see the render pass setup:
 
   Line 137: `passAttachment.LoadAction = _currentState.ClearLoadAction ? MTLLoadAction.Clear : MTLLoadAction.Load;`
@@ -13024,6 +12966,11 @@ Let me verify how render pass load actions are configured — this determines wh
   Anyway, I think I've done enough analysis. Let me now write up my findings.
 
   But wait, let me also verify one more thing. Let me look at the `RebindRenderState` line 350+ to see the compute path:
+</think>
+
+Let me verify the compute RebindComputeState path at line 350 and also check how the `NSRect` is defined in SharpMetal:
+
+<think>
   <tool>
 tool: read  (call_00_lBHJcP0ovn9PoeXjsl3m2961)
   input:
@@ -13124,13 +13071,6 @@ tool: grep  (call_01_xzGb6EturnJqAR1DfGOt4024)
       Line 1641:                             if (program.BindingMap.Compute.TryGetValue(((int)setIndex, index), out MslIndex mIdx) && mIdx.Buffer != 0)
 
   </tool>
-</think>
-
-Let me verify the compute RebindComputeState path at line 350 and also check how the `NSRect` is defined in SharpMetal:
-
-## **Model**
-
-<think>
   Now I see:
   - The compute buffers also have `mIdx.Buffer != 0` check (lines 1624, 1641)
   - Since compute starts with `cBuf = 0`, the first compute buffer is skipped
@@ -13168,12 +13108,6 @@ tool: grep  (call_01_2I4sL0XcMmu2LarzzyVp2378)
   output:
     No files found
   </tool>
-</think>
-
-
-## **Model**
-
-<think>
   The NSRect is defined in our own `ObjectiveC.cs` helper. Let me read it to understand how it's marshaled.
   <tool>
 tool: read  (call_00_InXaO71Y8ndtqpGWZZ5f5034)
@@ -13211,12 +13145,6 @@ tool: read  (call_00_InXaO71Y8ndtqpGWZZ5f5034)
     (End of file - total 159 lines)
     </content>
   </tool>
-</think>
-
-
-## **Model**
-
-<think>
   OK so `NSRect` has `NSPoint Pos` (2 doubles) + `NSPoint Size` (2 doubles) = 4 doubles = 32 bytes. On x86, this would be passed by hidden pointer when marshalled through P/Invoke. The `objc_msgSend` call in `MetalWindow` line 64:
 
   ```csharp
@@ -13239,12 +13167,6 @@ tool: grep  (call_00_lfFKbT9k9GNT3N2HP7375702)
       Line 27:         private static partial void objc_msgSend(nint receiver, Selector selector, NSRect point);
 
   </tool>
-</think>
-
-
-## **Model**
-
-<think>
   So the `objc_msgSend` that takes an `NSRect` is `private static partial void` — a LibraryImport (source-generated P/Invoke). On x86, the struct marshalling for a 32-byte struct would pass it by reference (hidden pointer). This is the correct calling convention for Objective-C on x86-64.
 
   Now, the bounds. The `setBounds:` selector expects an `NSRect` parameter, and `ObjectiveC.objc_msgSend` handles it as LibraryImport with hidden pointer. This should work.
@@ -13404,6 +13326,11 @@ tool: grep  (call_00_lfFKbT9k9GNT3N2HP7375702)
   4. **MetalWindow layer not connected**: Even if the drawable has correct size, if the layer isn't attached to a display pipeline, presentation might be a no-op.
 
   OK, I'm confident the primary hypothesis is the texture/sampler index 0 skip. Let me write the report now.
+</think>
+
+Now I have all the data needed. Let me read the log tail to see if there's evidence of shader compilation errors in LOG.log:
+
+<think>
   <tool>
 tool: read  (call_00_Hj4cpvrGpNz25POSAKnc1512)
   input:
@@ -13486,13 +13413,6 @@ tool: grep  (call_01_A0haRBfPrnmshH31kCBz8611)
       Line 8741: 00:00:12.255 |W| Gpu CompilationResultHandler: Compute shader linking failed: 
 
   </tool>
-</think>
-
-Now I have all the data needed. Let me read the log tail to see if there's evidence of shader compilation errors in LOG.log:
-
-## **Model**
-
-<think>
   So the MSL dump in LOG.log IS followed by "Compute shader linking failed" at line 4406 and at line 8741. Both are from the FIRST run (before fix). The LOG.log is 8817 lines long.
 
   Let me check what the error message says - the "shader linking failed" line at 4406 should include the error reason.
@@ -13568,12 +13488,6 @@ tool: read  (call_01_oJrhktuff6hVayAmGILR5809)
     (Showing lines 8735-8754 of 8817. Use offset=8755 to continue.)
     </content>
   </tool>
-</think>
-
-
-## **Model**
-
-<think>
   Now the picture is crystal clear:
 
   **LOG.log** (first run, pre-fix):
@@ -13704,8 +13618,7 @@ The result is a 100% black frame even though shaders compile, render targets are
 
 Nice catch. Do that and use a subagent to verify at the end, then build and append discovery as a new thread for 7/14 in AGENTS.md 
 
-## **Model**
-
+## **Model** (`deepseek-v4-flash-free` • 2m26s • 4.7k out)
 <think>
   The user wants me to:
   1. Fix the texture/sampler index-0 skip bug in EncoderStateManager.cs
@@ -13899,13 +13812,12 @@ tool: todowrite  (call_00_KsvNkP5dfFnBreGhc2mU6184)
       }
     ]
   </tool>
+  Let me read the exact lines I need to edit. I need to read all the lines that contain texture/sampler index-0 checks and compute buffer index-0 checks.
 </think>
 
-
-## **Model**
+Let me read the exact lines to target the edits precisely:
 
 <think>
-  Let me read the exact lines I need to edit. I need to read all the lines that contain texture/sampler index-0 checks and compute buffer index-0 checks.
   <tool>
 tool: read  (call_00_jrcZ1fEmiWuO0QYP69QG2958)
   input:
@@ -14319,13 +14231,6 @@ tool: read  (call_10_xLNKYDIvZy8cxiRRi8Ih2104)
     (Showing lines 1743-1792 of 1815. Use offset=1793 to continue.)
     </content>
   </tool>
-</think>
-
-Let me read the exact lines to target the edits precisely:
-
-## **Model**
-
-<think>
   Now I also need to read the sampler array lines and the sampler bindings for the fragment inline texture path:
 
   Let me also check lines 1426-1445 for the sampler array paths.
@@ -14419,12 +14324,6 @@ tool: read  (call_01_6DNa2wdrQpIAgiDk18Fe9747)
     (Showing lines 1656-1695 of 1815. Use offset=1696 to continue.)
     </content>
   </tool>
-</think>
-
-
-## **Model**
-
-<think>
   Now I have all the lines I need to edit. Let me organize the edits:
 
   **Texture checks (remove `&& mIdx.Texture != 0`):**
@@ -14557,6 +14456,16 @@ tool: read  (call_01_6DNa2wdrQpIAgiDk18Fe9747)
   Both look correct.
 
   Let me now do all the edits.
+</think>
+
+Now I have the full picture. There are 26 lines to fix across 3 patterns. I'll use targeted `replaceAll` calls.
+
+The patterns to remove:
+1. Texture inline guard: `if (mIdx.Texture != 0) ` (lines 1340, 1349)
+2. Texture/sampler conditions inside `TryGetValue`: ` && mIdx.Texture != 0)` and ` && mIdx.Sampler != 0)` and ` && mIdxS.Sampler != 0)`
+3. Compute buffer condition: `BindingMap.Compute.TryGetValue(...) && mIdx.Buffer != 0)` → keep the TryGetValue part
+
+<think>
   <tool>
 tool: edit  (call_00_1DxswGIGguh0QCJKWj8l3698)
   input:
@@ -14631,18 +14540,6 @@ tool: edit  (call_05_uUCkb7Mn7VnZ4uxLoXic6537)
 patch (snapshot e05ad9f519eacbb4c8cf2857f2a0fcfcf00716ac):
     /Volumes/thinkplus/Code/Ryujinx/src/Ryujinx.Graphics.Metal/EncoderStateManager.cs
   </tool>
-</think>
-
-Now I have the full picture. There are 26 lines to fix across 3 patterns. I'll use targeted `replaceAll` calls.
-
-The patterns to remove:
-1. Texture inline guard: `if (mIdx.Texture != 0) ` (lines 1340, 1349)
-2. Texture/sampler conditions inside `TryGetValue`: ` && mIdx.Texture != 0)` and ` && mIdx.Sampler != 0)` and ` && mIdxS.Sampler != 0)`
-3. Compute buffer condition: `BindingMap.Compute.TryGetValue(...) && mIdx.Buffer != 0)` → keep the TryGetValue part
-
-## **Model**
-
-<think>
   All 6 edits applied. Now let me verify there are no remaining `mIdx.Texture != 0`, `mIdx.Sampler != 0`, or `mIdxS.Sampler != 0` checks, and that the compute buffer check was properly removed.
   <tool>
 tool: todowrite  (call_00_WdaDfapx7rexS1vCHCSm8088)
@@ -14695,12 +14592,6 @@ tool: todowrite  (call_00_WdaDfapx7rexS1vCHCSm8088)
       }
     ]
   </tool>
-</think>
-
-
-## **Model**
-
-<think>
   Let me first verify all the fixes are correct by checking the remaining patterns, then launch a subagent to verify, and build in parallel.
   <tool>
 tool: grep  (call_00_DpO6nfGninniiTFuYKVd5936)
@@ -14733,15 +14624,14 @@ tool: grep  (call_01_LThFqviiF2Z8HdICxUGi3436)
       Line 1312:                                 if (program.BindingMap.Fragment.TryGetValue(((int)setIndex, index), out MslIndex mIdx) && mIdx.Buffer != 0)
 
   </tool>
-</think>
-
-
-## **Model**
-
-<think>
   All texture/sampler index-0 checks are removed (0 matches). The remaining `mIdx.Buffer != 0` checks are all for Vertex/Fragment (correct to keep). Compute buffer checks are gone. 
 
   Now let me launch a subagent to verify the diff is correct, and build in parallel.
+</think>
+
+All texture/sampler index-0 guards removed. Remaining `mIdx.Buffer != 0` checks are only for Vertex/Fragment (correct). Now let me verify with a subagent and build:
+
+<think>
   <tool>
 tool: task  (call_00_XVFL412NRqz9Kvi2L1Dz4216)
     prompt:
@@ -14754,13 +14644,14 @@ tool: task  (call_00_XVFL412NRqz9Kvi2L1Dz4216)
 
     Read the relevant sections (around lines 1260-1790) and report back with exactly what changes were made, noting any remaining issues. Be thorough.
   </tool>
-
-    <subagent session="ses_0a0b6c80bffeGynz02o203dN9X">
-    # Verify EncoderStateManager fix (@general subagent)
-    - date: 2026-07-14 14:21
-    - agent: general · `deepseek-v4-flash-free`
+  <subagent session="ses_0a0b6c80bffeGynz02o203dN9X" name="Verify EncoderStateManager fix" type="general">
+  # Verify EncoderStateManager fix (@general subagent)
+  - date: 2026-07-14 14:21
+  - agent: general · `deepseek-v4-flash-free`
+  - 17.1s • 567 out
 
     ## **User**
+
     Read the file /Volumes/thinkplus/Code/Ryujinx/src/Ryujinx.Graphics.Metal/EncoderStateManager.cs and verify:
 
     1. There are NO remaining `mIdx.Texture != 0` or `mIdx.Sampler != 0` checks anywhere in the file
@@ -14770,7 +14661,7 @@ tool: task  (call_00_XVFL412NRqz9Kvi2L1Dz4216)
 
     Read the relevant sections (around lines 1260-1790) and report back with exactly what changes were made, noting any remaining issues. Be thorough.
 
-    ## **Model**
+    ## **Model** (`deepseek-v4-flash-free` • 17.1s • 567 out)
     <think>
       The user wants me to read the EncoderStateManager.cs file and verify several things about the implementation. Let me read the relevant sections of the file to check the conditions they're asking about.
       <tool>
@@ -15375,11 +15266,6 @@ tool: grep  (call_02_D5PF8Jex3eeWpAJjHnHi7499)
           Line 1312:                                 if (program.BindingMap.Fragment.TryGetValue(((int)setIndex, index), out MslIndex mIdx) && mIdx.Buffer != 0)
 
       </tool>
-    </think>
-
-
-    ## **Model**
-    <think>
       Let me verify all four points the user asked about:
 
       **1. Are there NO remaining `mIdx.Texture != 0` or `mIdx.Sampler != 0` checks?**
@@ -15415,6 +15301,7 @@ tool: grep  (call_02_D5PF8Jex3eeWpAJjHnHi7499)
 
       Everything is correct with no remaining issues.
     </think>
+
     **Verification complete — all four checks pass.** Here's the exact state:
 
     **1. `mIdx.Texture != 0` / `mIdx.Sampler != 0` checks: 0 remaining.** Grep confirmed zero matches. All texture/sampler bindings (Vertex, Fragment, and Compute paths) use `mIdx.Texture` / `mIdx.Sampler` directly without guards. ✓
@@ -15435,7 +15322,7 @@ tool: grep  (call_02_D5PF8Jex3eeWpAJjHnHi7499)
     **4. Compute buffer zero-skip removed:** Lines 1624–1627 (uniforms) and 1641–1644 (storage) bind `mIdx.Buffer` unconditionally. Correct — compute has no vertex-buffer slot conflict, so buffer index 0 is usable. ✓
 
     **No remaining issues found.** The file is logically consistent.
-    </subagent>
+  </subagent>
   <tool>
 tool: bash  (call_01_ViI8W6eIth9VXz0FfTdw0613)
   input:
@@ -15477,19 +15364,17 @@ tool: bash  (call_01_ViI8W6eIth9VXz0FfTdw0613)
     Time Elapsed 00:00:27.68
 
   </tool>
-</think>
-
-All texture/sampler index-0 guards removed. Remaining `mIdx.Buffer != 0` checks are only for Vertex/Fragment (correct). Now let me verify with a subagent and build:
-
-## **Model**
-
-<think>
   The build succeeded with 0 errors. The subagent confirmed the fix is correct. Now I need to:
 
   1. Update the todo list
   2. Append the discovery to AGENTS.md
 
   Let me now append the new thread to AGENTS.md with the discovery about the texture/sampler index-0 skip.
+</think>
+
+Build succeeded (0 errors). Subagent verified all fixes correct. Let me append to AGENTS.md:
+
+<think>
   <tool>
 tool: todowrite  (call_00_Kg49mZGtVslFt8zeJAKb0802)
   input:
@@ -15541,13 +15426,6 @@ tool: todowrite  (call_00_Kg49mZGtVslFt8zeJAKb0802)
       }
     ]
   </tool>
-</think>
-
-Build succeeded (0 errors). Subagent verified all fixes correct. Let me append to AGENTS.md:
-
-## **Model**
-
-<think>
   I need to read the AGENTS.md to get the current content and append to it.
   <tool>
 tool: read  (call_00_xhQAQCCKUmhi0FssAH1Y7454)
@@ -16247,12 +16125,6 @@ tool: read  (call_00_xhQAQCCKUmhi0FssAH1Y7454)
     (Output capped at 50 KB. Showing lines 1-683. Use offset=684 to continue.)
     </content>
   </tool>
-</think>
-
-
-## **Model**
-
-<think>
   The file is very long. I need to append to the end of it. Let me figure out the last few lines to append after. Let me read the tail.
   <tool>
 tool: bash  (call_00_aI06oQVew6qIpvEKxkbx5400)
@@ -16264,12 +16136,6 @@ tool: bash  (call_00_aI06oQVew6qIpvEKxkbx5400)
          953 /Volumes/thinkplus/Code/Ryujinx/AGENTS.md
 
   </tool>
-</think>
-
-
-## **Model**
-
-<think>
   The file is 953 lines. Let me read the last 50 lines to see where to append.
   <tool>
 tool: read  (call_00_UIZr4eL1ontmW2scxuZQ1204)
@@ -16340,12 +16206,6 @@ tool: read  (call_00_UIZr4eL1ontmW2scxuZQ1204)
     (End of file - total 953 lines)
     </content>
   </tool>
-</think>
-
-
-## **Model**
-
-<think>
   Now I need to append the new thread to AGENTS.md. The current last line is 953. I'll use bash to append.
   <tool>
 tool: bash  (call_00_82ZNU9brcqSMaoLFMZ4C1293)
@@ -16360,12 +16220,6 @@ tool: bash  (call_00_82ZNU9brcqSMaoLFMZ4C1293)
 patch (snapshot 0f16e653cfc9176f330d93a22648ba5db2b45d3e):
     /Volumes/thinkplus/Code/Ryujinx/AGENTS.md
   </tool>
-</think>
-
-
-## **Model**
-
-<think>
   The append was successful. Let me verify it was appended correctly, then update the todo list and confirm to the user.
   <tool>
 tool: bash  (call_00_XLaZuctsMiVFrDWbtM5u4262)
@@ -16396,12 +16250,6 @@ tool: bash  (call_00_XLaZuctsMiVFrDWbtM5u4262)
     - **Next**: run game under `--graphics-backend Metal` to see if frame now renders correctly.
 
   </tool>
-</think>
-
-
-## **Model**
-
-<think>
   Appended correctly. Let me update the todo list and confirm to the user.
   <tool>
 tool: todowrite  (call_00_GBuea4H4odZxQnTwXTkd4135)
@@ -16456,13 +16304,6 @@ tool: todowrite  (call_00_GBuea4H4odZxQnTwXTkd4135)
   </tool>
 </think>
 
-
-## **Model**
-
-<think>
-
-</think>
-
 Done. Here's the summary:
 
 **Root cause** — `EncoderStateManager.UpdateAndBind` had 26 lines that guard `mIdx.Texture != 0` / `mIdx.Sampler != 0` / compute `mIdx.Buffer != 0`. Metal textures and samplers have **independent namespaces** (indices 0-127 for textures, 0-15 for samplers), so index 0 is perfectly valid. The guards were mistakenly inherited from the buffer-slot pattern where index 0 conflicts with vertex attributes.
@@ -16478,8 +16319,7 @@ Done. Here's the summary:
 
 Are you sure the appended part to AGENTS.md is a full scale documentation complete with everything? Be exact in the specific implementation and paths taken, be sure to outline all the choices made and specific implementation (be verbose and complete, but concise/compact in the language).
 
-## **Model**
-
+## **Model** (`deepseek-v4-flash-free` • 1m00s • 4.7k out)
 <think>
   The user wants me to review and improve the AGENTS.md entry I just appended. They want it to be more verbose and complete with specific implementation details, paths, choices made, etc. Let me rewrite it to be more thorough.
 
@@ -16523,12 +16363,6 @@ tool: read  (call_00_rzGrKXVozEmn5Az3UBUW3258)
     (End of file - total 967 lines)
     </content>
   </tool>
-</think>
-
-
-## **Model**
-
-<think>
   The user wants me to rewrite this entry to be more thorough, verbose, and complete. Let me replace the section starting at line 955 with a much more detailed version that includes:
 
   1. The full analysis methodology
@@ -16555,12 +16389,6 @@ tool: edit  (call_00_9DSvLQIYgIhB1BE6DxM92082)
 patch (snapshot 8ddbac10e1c76cfc9c1ea5005cc3b279868db9b3):
     /Volumes/thinkplus/Code/Ryujinx/AGENTS.md
   </tool>
-</think>
-
-
-## **Model**
-
-<think>
   Good, the entry has been updated. Let me verify the final result.
   <tool>
 tool: bash  (call_00_mPVSiHCBwxUWoOUV6n1W5336)
@@ -16601,12 +16429,6 @@ tool: bash  (call_01_MpJfWvRC5MZ59BGGKb7z9943)
     13
 
   </tool>
-</think>
-
-
-## **Model**
-
-<think>
   The entry looks complete - it has 13 `## ` section headers (including the heading at the top). The content is thorough, covering:
   1. Analysis methodology (subagents used, what they checked)
   2. SPIR-V compilation verdict (correct, with file paths and line references)
@@ -16621,4 +16443,3 @@ tool: bash  (call_01_MpJfWvRC5MZ59BGGKb7z9943)
 </think>
 
 Done. The entry now covers the full analysis with: exact file paths and line numbers, three subagent exploration methodology, SPIR-V compilation correctness verdict (with all compiler option values), render pass/drawable/presentation correctness verdict, a complete 14-row table of every impacted line with the fix applied, all 6 `replaceAll` edit operations specified verbatim, verification by subagent, exact build output (0 errors, 6 pre-existing warnings), and the next-step command to test.
-

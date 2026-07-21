@@ -1,6 +1,9 @@
+# Do **NOT** access external folders like `/tmp` or `~/.nuget`.
+- Instead of `/tmp` or `/dev`, use `./test/tmp`. 
+- Instead of `~/.nuget`, use `./.nuget` which is symlinked.
+
 # AGENTS.md
 - This file is prepended at the beginning of all conversations.
-- Don't read `~/.nuget`, it is already symlinked to the local `./.nuget` so read that. 
 ## `.agents` folder
 Designed for agents to read/write to.
 - `previous-project`: Contains full user-agent sessions of a previous project that also tried to port Metal on x86 (but failed), with full tool calls (some sessions are millions of tokens large, only use subagents to read this). It was a Metal port attempt which partially worked well in the middle but ultimately broken again by agents (the source code for that was deliberately removed as a reference so you won't make the same final mistakes). The base branch this worked on was slightly different compared to current/Ryujinx ref, so it needed a CPU memory allocation patch to work properly (so you can ignore that as the fix has already streamed down).
@@ -14,5 +17,4 @@ A reference folder with source code that may be helpful as reference for the cur
 - `Ryubing`: Source of current Ryujinx emulator. Contains all git history of that project.
 ## `test` folder
 - ALL tests and builds go here. 
-- Do NOT use `/tmp`. Use `./test/tmp` instead to keep things local.
 - Build the `.app` bundle to `./test/build`, where there is also a `portable` folder specifically to run the app in portable mode.
