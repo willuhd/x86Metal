@@ -23,6 +23,9 @@ namespace Ryujinx.Ava.UI.Renderer
             {
                 GraphicsBackend.OpenGl => new EmbeddedWindowOpenGL(),
                 GraphicsBackend.Vulkan => new EmbeddedWindowVulkan(),
+#pragma warning disable CA1416
+                GraphicsBackend.Metal => new EmbeddedWindowMetal(),
+#pragma warning restore CA1416
                 _ => throw new NotSupportedException()
             };
 
@@ -34,6 +37,7 @@ namespace Ryujinx.Ava.UI.Renderer
             {
                 EmbeddedWindowVulkan => GraphicsBackend.Vulkan,
                 EmbeddedWindowOpenGL => GraphicsBackend.OpenGl,
+                EmbeddedWindowMetal => GraphicsBackend.Metal,
                 _ => throw new NotImplementedException()
             };
 

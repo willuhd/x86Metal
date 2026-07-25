@@ -33,8 +33,10 @@ using Ryujinx.Common.Utilities;
 using Ryujinx.Graphics.GAL;
 using Ryujinx.Graphics.GAL.Multithreading;
 using Ryujinx.Graphics.Gpu;
+using Ryujinx.Graphics.Metal;
 using Ryujinx.Graphics.OpenGL;
 using Ryujinx.Graphics.Vulkan;
+using SharpMetal.QuartzCore;
 using Ryujinx.HLE.FileSystem;
 using Ryujinx.HLE.HOS;
 using Ryujinx.HLE.HOS.Services.Account.Acc;
@@ -983,6 +985,13 @@ namespace Ryujinx.Ava.Systems
                     ConfigurationState.Instance.Graphics.PreferredGpu,
                     (RendererHost.EmbeddedWindow as EmbeddedWindowVulkan)!.CreateSurface,
                     VulkanHelper.GetRequiredInstanceExtensions),
+#pragma warning disable CA1416
+                GraphicsBackend.Metal => new MetalRenderer(() =>
+                {
+                    var embeddedWindow = (RendererHost.EmbeddedWindow as EmbeddedWindowMetal)!;
+                    return new CAMetalLayer(embeddedWindow.GetMetalLayer);
+                }),
+#pragma warning restore CA1416
                 _ => new OpenGLRenderer()
             };
 
