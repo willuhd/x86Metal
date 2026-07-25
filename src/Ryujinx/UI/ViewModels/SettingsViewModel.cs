@@ -366,6 +366,10 @@ namespace Ryujinx.Ava.UI.ViewModels
                 field = value;
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(IsVulkanSelected));
+                if (IsVulkanSelected && AvailableGpus.Count == 0)
+                {
+                    Task.Run(LoadAvailableGpus);
+                }
             }
         }
 
@@ -541,9 +545,6 @@ namespace Ryujinx.Ava.UI.ViewModels
 
             if (Program.PreviewerDetached)
             {
-                Task.Run(LoadAvailableGpus);
-
-                // if (!noLoadGlobalConfig)// Default is false, but loading custom config avoids double call
                 LoadCurrentConfiguration();
 
                 DirtyHacks = new SettingsHacksViewModel(this);
@@ -566,35 +567,48 @@ namespace Ryujinx.Ava.UI.ViewModels
             });
         }
 
+        private bool _loadingGpus;
+
         private async Task LoadAvailableGpus()
         {
-            AvailableGpus.Clear();
+            if (_loadingGpus)
+                return;
+            _loadingGpus = true;
 
-            DeviceInfo[] devices = VulkanRenderer.GetPhysicalDevices();
+            try
+            {
+                AvailableGpus.Clear();
 
-            if (devices.Length == 0)
-            {
-                IsVulkanAvailable = false;
-                GraphicsBackendIndex = 2;
-            }
-            else
-            {
-                foreach (DeviceInfo device in devices)
+                DeviceInfo[] devices = VulkanRenderer.GetPhysicalDevices();
+
+                if (devices.Length == 0)
                 {
-                    await Dispatcher.UIThread.InvokeAsync(() =>
-                    {
-                        _gpuIds.Add(device.Id);
-
-                        AvailableGpus.Add(new ComboBoxItem { Content = $"{device.Name} {(device.IsDiscrete ? "(dGPU)" : string.Empty)}" });
-                    });
+                    IsVulkanAvailable = false;
+                    GraphicsBackendIndex = 2;
                 }
+                else
+                {
+                    foreach (DeviceInfo device in devices)
+                    {
+                        await Dispatcher.UIThread.InvokeAsync(() =>
+                        {
+                            _gpuIds.Add(device.Id);
+
+                            AvailableGpus.Add(new ComboBoxItem { Content = $"{device.Name} {(device.IsDiscrete ? "(dGPU)" : string.Empty)}" });
+                        });
+                    }
+                }
+
+                // GPU configuration needs to be loaded during the async method or it will always return 0.
+                PreferredGpuIndex = _gpuIds.Contains(ConfigurationState.Instance.Graphics.PreferredGpu) ?
+                                    _gpuIds.IndexOf(ConfigurationState.Instance.Graphics.PreferredGpu) : 0;
+
+                Dispatcher.UIThread.Post(() => OnPropertyChanged(nameof(PreferredGpuIndex)));
             }
-
-            // GPU configuration needs to be loaded during the async method or it will always return 0.
-            PreferredGpuIndex = _gpuIds.Contains(ConfigurationState.Instance.Graphics.PreferredGpu) ?
-                                _gpuIds.IndexOf(ConfigurationState.Instance.Graphics.PreferredGpu) : 0;
-
-            Dispatcher.UIThread.Post(() => OnPropertyChanged(nameof(PreferredGpuIndex)));
+            finally
+            {
+                _loadingGpus = false;
+            }
         }
 
         public async Task LoadTimeZones()
@@ -723,7 +737,10 @@ namespace Ryujinx.Ava.UI.ViewModels
             TurboMultiplier = config.System.TickScalar;
 
             // Graphics
-            GraphicsBackendIndex = (int)config.Graphics.GraphicsBackend.Value;
+            // ComboBox: 0=Vulkan, 1=OpenGL, 2=Metal
+            // Enum: Auto=0, Vulkan=1, OpenGl=2, Metal=3
+            int backendIndex = (int)config.Graphics.GraphicsBackend.Value - 1;
+            GraphicsBackendIndex = backendIndex >= 0 ? backendIndex : (OperatingSystem.IsMacOS() ? 2 : 0);
             // Physical devices are queried asynchronously hence the preferred index config value is loaded in LoadAvailableGpus().
             EnableShaderCache = config.Graphics.EnableShaderCache;
             EnableTextureRecompression = config.Graphics.EnableTextureRecompression;
@@ -840,7 +857,9 @@ namespace Ryujinx.Ava.UI.ViewModels
             config.Graphics.VSyncMode.Value = VSyncMode;
             config.Graphics.EnableCustomVSyncInterval.Value = EnableCustomVSyncInterval;
             config.Graphics.CustomVSyncInterval.Value = CustomVSyncInterval;
-            config.Graphics.GraphicsBackend.Value = (GraphicsBackend)GraphicsBackendIndex;
+            // ComboBox indices: 0=Vulkan, 1=OpenGL, 2=Metal
+            // Enum: Auto=0, Vulkan=1, OpenGl=2, Metal=3
+            config.Graphics.GraphicsBackend.Value = (GraphicsBackend)(GraphicsBackendIndex + 1);
             config.Graphics.PreferredGpu.Value = _gpuIds.ElementAtOrDefault(PreferredGpuIndex);
             config.Graphics.EnableShaderCache.Value = EnableShaderCache;
             config.Graphics.EnableTextureRecompression.Value = EnableTextureRecompression;
