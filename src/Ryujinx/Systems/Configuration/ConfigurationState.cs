@@ -361,7 +361,12 @@ namespace Ryujinx.Ava.Systems.Configuration
         {
             // Any system running macOS or returning any amount of valid Vulkan devices should default to Vulkan.
             // Checks for if the Vulkan version and featureset is compatible should be performed within VulkanRenderer.
-            if (OperatingSystem.IsMacOS() || VulkanRenderer.GetPhysicalDevices().Length > 0)
+            if (OperatingSystem.IsMacOS())
+            {
+                return GraphicsBackend.Vulkan;
+            }
+
+            if (VulkanRenderer.GetPhysicalDevices().Length > 0)
             {
                 return GraphicsBackend.Vulkan;
             }

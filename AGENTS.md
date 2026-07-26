@@ -24,3 +24,4 @@ Designed for agents to read/write to.
 - ALL tests and builds go here.
 - Build the `.app` bundle to `./test/build`, where there is also a `portable` folder specifically to run the app in portable mode.
 - Place `.nsp` game files in `test/games/`, not in `test/build/portable/games/` (portable/games is for save data, not game installs).
+- When running/debugging, do NOT use the `Debug` binaries themselves. Always use the compiled `Ryujinx` binary in the .app bundle, including for headless.

@@ -58,6 +58,7 @@ namespace Ryujinx.Ava.UI.ViewModels
         private int _customVSyncInterval;
         private int _customVSyncIntervalPercentageProxy;
         private VSyncMode _vSyncMode;
+        private bool _settingsConstructed;
 
         public event Action CloseWindow;
         public event Action SaveSettingsEvent;
@@ -311,7 +312,7 @@ namespace Ryujinx.Ava.UI.ViewModels
         public bool IsMetalAvailable => OperatingSystem.IsMacOS();
 
         public bool IsVulkanSelected =>
-            GraphicsBackendIndex == 1 || (GraphicsBackendIndex == 0 && !OperatingSystem.IsMacOS());
+            GraphicsBackendIndex == 0;
         public bool UseHypervisor { get; set; }
         public bool GCLowLatency { get; set; }
         public bool DisableP2P { get; set; }
@@ -366,7 +367,7 @@ namespace Ryujinx.Ava.UI.ViewModels
                 field = value;
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(IsVulkanSelected));
-                if (IsVulkanSelected && AvailableGpus.Count == 0)
+                if (_settingsConstructed && IsVulkanSelected && AvailableGpus.Count == 0)
                 {
                     Task.Run(LoadAvailableGpus);
                 }
@@ -549,6 +550,8 @@ namespace Ryujinx.Ava.UI.ViewModels
 
                 DirtyHacks = new SettingsHacksViewModel(this);
             }
+
+            _settingsConstructed = true;
         }
 
         public async Task CheckSoundBackends()
@@ -860,7 +863,10 @@ namespace Ryujinx.Ava.UI.ViewModels
             // ComboBox indices: 0=Vulkan, 1=OpenGL, 2=Metal
             // Enum: Auto=0, Vulkan=1, OpenGl=2, Metal=3
             config.Graphics.GraphicsBackend.Value = (GraphicsBackend)(GraphicsBackendIndex + 1);
-            config.Graphics.PreferredGpu.Value = _gpuIds.ElementAtOrDefault(PreferredGpuIndex);
+            if (_gpuIds.Count > 0)
+            {
+                config.Graphics.PreferredGpu.Value = _gpuIds.ElementAtOrDefault(PreferredGpuIndex);
+            }
             config.Graphics.EnableShaderCache.Value = EnableShaderCache;
             config.Graphics.EnableTextureRecompression.Value = EnableTextureRecompression;
             config.Graphics.EnableMacroHLE.Value = EnableMacroHLE;
