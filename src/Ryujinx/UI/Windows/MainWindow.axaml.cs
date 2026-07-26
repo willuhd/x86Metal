@@ -24,6 +24,8 @@ using Ryujinx.Common;
 using Ryujinx.Common.Helper;
 using Ryujinx.Common.Logging;
 using Ryujinx.Common.UI;
+using Ryujinx.Common.Utilities;
+using Ryujinx.Ava.UI.Views.Dialog;
 using Ryujinx.Graphics.Gpu;
 using Ryujinx.HLE.FileSystem;
 using Ryujinx.HLE.HOS;
@@ -33,11 +35,13 @@ using Ryujinx.Input.SDL3;
 using Ryujinx.Input;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reactive.Linq;
 using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Input;
 
 namespace Ryujinx.Ava.UI.Windows
 {
@@ -88,13 +92,15 @@ namespace Ryujinx.Ava.UI.Windows
             InitializeComponent();
             Load();
 
+            BuildNativeMenu();
+
             UiHandler = new AvaHostUIHandler(this);
 
             ViewModel.Title = RyujinxApp.FormatTitle();
 
-            // NOTE: Height of MenuBar and StatusBar is not usable here, since it would still be 0 at this point.
+            // NOTE: Height of StatusBar is not usable here, since it would still be 0 at this point.
             StatusBarHeight = StatusBarView.StatusBar.MinHeight;
-            MenuBarHeight = MenuBar.MinHeight;
+            MenuBarHeight = OperatingSystem.IsMacOS() ? 0 : 35;
 
             TitleBar.Height = MenuBarHeight;
 
@@ -115,6 +121,415 @@ namespace Ryujinx.Ava.UI.Windows
                 _ = this.GetObservable(IsActiveProperty).Subscribe(it => ViewModel.IsActive = it);
                 this.ScalingChanged += OnScalingChanged;
             }
+        }
+
+        private void BuildNativeMenu()
+        {
+            NativeMenu menu = new();
+            menu.Add(SeparateMenu(LocaleKeys.MenuBar_File_FileLabel, BuildFileSubMenu));
+            menu.Add(SeparateMenu(LocaleKeys.MenuBar_Options_OptionsLabel, BuildOptionsSubMenu));
+            menu.Add(ActionsGameRunningItem());
+            menu.Add(ActionsNoGameItem());
+            menu.Add(SeparateMenu(LocaleKeys.MenuBarView, BuildViewSubMenu));
+            menu.Add(SeparateMenu(LocaleKeys.MenuBarHelp, BuildHelpSubMenu));
+            NativeMenu.SetMenu(this, menu);
+
+            BuildNativeMenuFileTypeItems();
+            LocaleManager.Instance.LocaleChanged += OnNativeMenuLocaleChanged;
+
+            ViewModel.PropertyChanged += (_, e) =>
+            {
+                switch (e.PropertyName)
+                {
+                    case nameof(ViewModel.EnableNonGameRunningControls):
+                        actionsGameRunningItem.IsVisible = !ViewModel.EnableNonGameRunningControls;
+                        actionsNoGameItem.IsVisible = ViewModel.EnableNonGameRunningControls;
+                        fileAssocItem.IsEnabled = ViewModel.EnableNonGameRunningControls;
+                        loadAppItem.IsEnabled = ViewModel.EnableNonGameRunningControls;
+                        loadFolderItem.IsEnabled = ViewModel.EnableNonGameRunningControls;
+                        profileItem.IsEnabled = ViewModel.EnableNonGameRunningControls;
+                        break;
+                    case nameof(ViewModel.IsPaused):
+                        pauseItem.IsVisible = !ViewModel.IsPaused;
+                        pauseItem.IsEnabled = !ViewModel.IsPaused;
+                        resumeItem.IsVisible = ViewModel.IsPaused;
+                        resumeItem.IsEnabled = ViewModel.IsPaused;
+                        break;
+                    case nameof(ViewModel.IsGameRunning):
+                        stopItem.IsEnabled = ViewModel.IsGameRunning;
+                        restartItem.IsEnabled = ViewModel.IsGameRunning;
+                        screenshotItem.IsEnabled = ViewModel.IsGameRunning;
+                        hideUiItem.IsEnabled = ViewModel.IsGameRunning;
+                        startCaptureItem.IsEnabled = ViewModel.IsGameRunning;
+                        endCaptureItem.IsEnabled = ViewModel.IsGameRunning;
+                        discardCaptureItem.IsEnabled = ViewModel.IsGameRunning;
+                        break;
+                    case nameof(ViewModel.ShowStartCaptureButton):
+                        startCaptureItem.IsVisible = ViewModel.ShowStartCaptureButton;
+                        break;
+                    case nameof(ViewModel.ShowEndCaptureButton):
+                        endCaptureItem.IsVisible = ViewModel.ShowEndCaptureButton;
+                        discardCaptureItem.IsVisible = ViewModel.ShowEndCaptureButton;
+                        break;
+                    case nameof(ViewModel.RenderDocIsAvailable):
+                        renderDocSeparator.IsVisible = MainWindowViewModel.RenderDocIsAvailable;
+                        break;
+                    case nameof(ViewModel.IsAmiiboRequested):
+                        scanAmiiboItem.IsEnabled = ViewModel.IsAmiiboRequested;
+                        break;
+                    case nameof(ViewModel.IsAmiiboBinRequested):
+                        scanAmiiboBinItem.IsEnabled = ViewModel.IsAmiiboBinRequested;
+                        break;
+                    case nameof(ViewModel.SkylanderButtonEnabled):
+                        skylanderItem.IsEnabled = ViewModel.SkylanderButtonEnabled;
+                        break;
+                    case nameof(ViewModel.SkylanderButtonHeader):
+                        skylanderItem.Header = ViewModel.SkylanderButtonHeader;
+                        break;
+                }
+            };
+        }
+
+        private NativeMenu BuildFileSubMenu()
+        {
+            NativeMenu sub = new();
+            loadAppItem = Item(LocaleKeys.MenuBar_File_LoadApplicationFromFileButton, Cmd(() => ViewModel.LoadApplicationFromFile()),
+                gesture: ViewModel.LoadApplicationFromFileGesture, enabled: ViewModel.EnableNonGameRunningControls);
+            sub.Add(loadAppItem);
+            loadFolderItem = Item(LocaleKeys.MenuBar_File_LoadUnpackedGameFromFolderButton, Cmd(() => ViewModel.LoadUnpackedGameFromFolder()),
+                gesture: ViewModel.LoadUnpackedGameFromFolderFileGesture, enabled: ViewModel.EnableNonGameRunningControls);
+            sub.Add(loadFolderItem);
+            sub.Add(Item(LocaleKeys.MenuBar_File_LoadTitleUpdatesAndDLCFromFolderButton, Cmd(() => ViewModel.LoadTitleUpdatesAndDLCFromFolder())));
+            sub.Add(new NativeMenuItemSeparator());
+            sub.Add(Item(LocaleKeys.MenuBar_File_OpenRyuijnxFolderButton, Cmd(() => ViewModel.OpenRyujinxFolder())));
+            sub.Add(Item(LocaleKeys.MenuBar_File_OpenLogsFolderButton, Cmd(() => ViewModel.OpenLogsFolder())));
+            sub.Add(Item(LocaleKeys.MenuBar_File_OpenScreenshotsFolderButton, Cmd(() => ViewModel.OpenScreenshotsFolder())));
+            fileAssocSeparator = new NativeMenuItemSeparator { IsVisible = ViewModel.FileTypeAssociationsVisible };
+            sub.Add(fileAssocSeparator);
+            fileAssocItem = Item(LocaleKeys.MenuBar_File_FileTypeAssociationsToolTip, ViewModel.ToggleFileTypeAssociationsCommand, visible: ViewModel.FileTypeAssociationsVisible);
+            sub.Add(fileAssocItem);
+            sub.Add(new NativeMenuItemSeparator());
+            sub.Add(Item(LocaleKeys.MenuBar_File_ExitButton, () => Close()));
+            return sub;
+        }
+
+        private NativeMenu BuildOptionsSubMenu()
+        {
+            NativeMenu sub = new();
+            changeLanguageItem = SubMenu(LocaleKeys.MenuBar_Options_LanguageButton, BuildNativeMenuLanguageItems());
+            sub.Add(changeLanguageItem);
+            profileItem = Item(LocaleKeys.MenuBar_Options_UserProfilesButton, Cmd(() => ViewModel.ManageProfiles()), enabled: ViewModel.EnableNonGameRunningControls);
+            sub.Add(profileItem);
+            sub.Add(new NativeMenuItemSeparator());
+            sub.Add(Item(LocaleKeys.MenuBar_Options_SettingsButton, Commands.Create(OpenSettings)));
+            return sub;
+        }
+
+        private NativeMenuItem ActionsGameRunningItem()
+        {
+            NativeMenu sub = new();
+            pauseItem = Item(LocaleKeys.MenuBar_Actions_PauseEmulationButton, Cmd(() => ViewModel.AppHost?.Pause()),
+                gesture: ViewModel.PauseKey, visible: !ViewModel.IsPaused, enabled: !ViewModel.IsPaused);
+            sub.Add(pauseItem);
+            resumeItem = Item(LocaleKeys.MenuBar_Actions_ResumeEmulationButton, Cmd(() => ViewModel.AppHost?.Resume()),
+                gesture: ViewModel.PauseKey, visible: ViewModel.IsPaused, enabled: ViewModel.IsPaused);
+            sub.Add(resumeItem);
+            stopItem = Item(LocaleKeys.MenuBar_Actions_StopEmulationButton, Cmd(() => ViewModel.AppHost?.ShowExitPrompt().OrCompleted()),
+                gesture: new KeyGesture(Avalonia.Input.Key.Escape), enabled: ViewModel.IsGameRunning);
+            sub.Add(stopItem);
+            restartItem = Item(LocaleKeys.MenuBar_Actions_RestartEmulationButton, Cmd(() => ViewModel.RestartEmulation()),
+                gesture: new KeyGesture(Avalonia.Input.Key.R, KeyModifiers.Control), enabled: ViewModel.IsGameRunning);
+            sub.Add(restartItem);
+            sub.Add(new NativeMenuItemSeparator());
+            scanAmiiboItem = Item(LocaleKeys.MenuBar_Actions_ScanAmiiboButton, Cmd(() => ViewModel.OpenAmiiboWindow()),
+                gesture: new KeyGesture(Avalonia.Input.Key.A, KeyModifiers.Control), enabled: ViewModel.IsAmiiboRequested);
+            sub.Add(scanAmiiboItem);
+            scanAmiiboBinItem = Item(LocaleKeys.MenuBar_Actions_ScanAmiiboFromBinButton, Cmd(() => ViewModel.ScanAmiiboFromBin()),
+                gesture: new KeyGesture(Avalonia.Input.Key.B, KeyModifiers.Control), enabled: ViewModel.IsAmiiboBinRequested,
+                visible: ViewModel.CanScanAmiiboBinaries);
+            sub.Add(scanAmiiboBinItem);
+            sub.Add(new NativeMenuItemSeparator());
+            skylanderItem = Item(ViewModel.SkylanderButtonHeader, ViewModel.ToggleSkylanderCommand,
+                gesture: new KeyGesture(Avalonia.Input.Key.S, KeyModifiers.Control), enabled: ViewModel.SkylanderButtonEnabled);
+            sub.Add(skylanderItem);
+            sub.Add(Item(LocaleKeys.MenuBar_Actions_SimulateWakeUpMessageButton, Cmd(() => ViewModel.SimulateWakeUpMessage()),
+                gesture: new KeyGesture(Avalonia.Input.Key.M, KeyModifiers.Control)));
+            sub.Add(new NativeMenuItemSeparator());
+            screenshotItem = Item(LocaleKeys.MenuBar_Actions_TakeScreenshotButton, Cmd(() => ViewModel.TakeScreenshot()),
+                gesture: ViewModel.ScreenshotKey, enabled: ViewModel.IsGameRunning);
+            sub.Add(screenshotItem);
+            hideUiItem = Item(LocaleKeys.MenuBar_Actions_HideUiButton, Cmd(() => ViewModel.HideUi()),
+                gesture: ViewModel.ShowUiKey, enabled: ViewModel.IsGameRunning);
+            sub.Add(hideUiItem);
+            renderDocSeparator = new NativeMenuItemSeparator();
+            sub.Add(renderDocSeparator);
+            startCaptureItem = Item(LocaleKeys.MenuBar_Actions_StartRenderDocCaptureButton, (ICommand)MainWindowViewModel.StartRenderDocCapture,
+                visible: ViewModel.ShowStartCaptureButton, enabled: ViewModel.IsGameRunning, commandParameter: ViewModel);
+            sub.Add(startCaptureItem);
+            endCaptureItem = Item(LocaleKeys.MenuBar_Actions_EndRenderDocCaptureButton, (ICommand)MainWindowViewModel.EndRenderDocCapture,
+                visible: ViewModel.ShowEndCaptureButton, enabled: ViewModel.IsGameRunning, commandParameter: ViewModel);
+            sub.Add(endCaptureItem);
+            discardCaptureItem = Item(LocaleKeys.MenuBar_Actions_DiscardRenderDocCaptureButton, (ICommand)MainWindowViewModel.DiscardRenderDocCapture,
+                visible: ViewModel.ShowEndCaptureButton, enabled: ViewModel.IsGameRunning, commandParameter: ViewModel);
+            sub.Add(discardCaptureItem);
+            actionsGameRunningItem = SubMenu(LocaleKeys.MenuBar_Actions_ActionsLabel, sub,
+                visible: !ViewModel.EnableNonGameRunningControls);
+            return actionsGameRunningItem;
+        }
+
+        private NativeMenuItem ActionsNoGameItem()
+        {
+            NativeMenu sub = new();
+            sub.Add(SubMenu(LocaleKeys.MenuBar_Actions_InstallKeysLabel, new NativeMenu
+            {
+                Item(LocaleKeys.MenuBar_Actions_InstallKeysFromFileButton, Cmd(() => ViewModel.InstallKeysFromFile())),
+                Item(LocaleKeys.MenuBar_Actions_InstallKeysFromFolderButton, Cmd(() => ViewModel.InstallKeysFromFolder())),
+            }));
+            sub.Add(SubMenu(LocaleKeys.MenuBar_Actions_InstallFirmwareLabel, new NativeMenu
+            {
+                Item(LocaleKeys.MenuBar_Actions_InstallFirmwareFromFileButton, Cmd(() => ViewModel.InstallFirmwareFromFile())),
+                Item(LocaleKeys.MenuBar_Actions_InstallFirmwareFromFolderButton, Cmd(() => ViewModel.InstallFirmwareFromFolder())),
+            }));
+            sub.Add(new NativeMenuItemSeparator());
+            sub.Add(SubMenu(LocaleKeys.MenuBar_Actions_ToolsLabel, new NativeMenu
+            {
+                Item(LocaleKeys.MenuBar_Actions_MiiEditorButton, Commands.Create(OpenMiiEditor)),
+                Item(LocaleKeys.MenuBar_Actions_XCITrimmerButton, Commands.Create(XciTrimmerView.Show)),
+            }));
+            actionsNoGameItem = SubMenu(LocaleKeys.MenuBar_Actions_ActionsLabel, sub,
+                visible: ViewModel.EnableNonGameRunningControls);
+            return actionsNoGameItem;
+        }
+
+        private NativeMenu BuildViewSubMenu()
+        {
+            NativeMenu sub = new();
+            sub.Add(ToggleItem(LocaleKeys.MenuBar_View_ShowConsoleButton, Cmd(() => ViewModel.ToggleShowConsole()), ViewModel.ShowConsole));
+            sub.Add(Item(LocaleKeys.MenuBar_View_ToggleFullscreenButton, Cmd(() => ViewModel.ToggleFullscreen()), gesture: new KeyGesture(Avalonia.Input.Key.F11)));
+            sub.Add(SubMenu(LocaleKeys.MenuBarViewWindow, new NativeMenu
+            {
+                Item(LocaleKeys.MenuBarViewWindow720, Commands.Create<string>(ChangeWindowSize), "1280 720"),
+                Item(LocaleKeys.MenuBarViewWindow1080, Commands.Create<string>(ChangeWindowSize), "1920 1080"),
+                Item(LocaleKeys.MenuBarViewWindow1440, Commands.Create<string>(ChangeWindowSize), "2560 1440"),
+                Item(LocaleKeys.MenuBarViewWindow2160, Commands.Create<string>(ChangeWindowSize), "3840 2160"),
+            }));
+            sub.Add(new NativeMenuItemSeparator());
+            toggleFileTypesItem = Item(LocaleKeys.MenuBarShowFileTypes);
+            sub.Add(toggleFileTypesItem);
+            return sub;
+        }
+
+        private NativeMenu BuildHelpSubMenu()
+        {
+            NativeMenu sub = new();
+            sub.Add(Item(LocaleKeys.MenuBarHelpAbout, Commands.Create(AboutView.Show)));
+            sub.Add(Item(LocaleKeys.CompatibilityListOpen, Commands.Create(() => CompatibilityListWindow.Show())));
+            sub.Add(Item(LocaleKeys.LdnGameListOpen, Commands.Create(() => LdnGamesListWindow.Show()), enabled: ViewModel.IsRyuLdnEnabled));
+            sub.Add(new NativeMenuItemSeparator());
+            sub.Add(SubMenu(LocaleKeys.MenuBarHelpFaqAndGuides, new NativeMenu
+            {
+                Item(LocaleKeys.MenuBarHelpSetup, Commands.Create<string>(OpenHelper.OpenUrl), SharedConstants.SetupGuideWikiUrl),
+                Item(LocaleKeys.MenuBarHelpMultiplayer, Commands.Create<string>(OpenHelper.OpenUrl), SharedConstants.MultiplayerWikiUrl),
+                Item(LocaleKeys.MenuBarHelpFaq, Commands.Create<string>(OpenHelper.OpenUrl), SharedConstants.FaqWikiUrl),
+            }));
+            sub.Add(new NativeMenuItemSeparator());
+            sub.Add(Item(LocaleKeys.MenuBarHelpCheckForUpdates, MainWindowViewModel.UpdateCommand, enabled: ViewModel.CanUpdate));
+            return sub;
+        }
+
+        private static NativeMenuItem SubMenu(LocaleKeys key, NativeMenu menu, bool visible = true)
+        {
+            NativeMenuItem item = new() { Header = LocaleManager.Instance[key], IsVisible = visible };
+            item.Menu = menu;
+            return item;
+        }
+
+        private static NativeMenuItem SeparateMenu(LocaleKeys key, Func<NativeMenu> builder, bool visible = true)
+        {
+            NativeMenuItem item = new() { Header = LocaleManager.Instance[key], IsVisible = visible };
+            item.Menu = builder();
+            return item;
+        }
+
+        private static ICommand Cmd(Action action) => Commands.Create(action);
+        private static ICommand Cmd(Func<Task> action) => Commands.Create(action);
+
+        private static NativeMenuItem Item(LocaleKeys key, Action action, KeyGesture gesture = null, bool visible = true, bool enabled = true)
+            => Item(key, Cmd(action), gesture: gesture, visible: visible, enabled: enabled);
+
+        private static NativeMenuItem Item(LocaleKeys key, ICommand command = null, object commandParameter = null,
+            KeyGesture gesture = null, bool visible = true, bool enabled = true)
+        {
+            NativeMenuItem item = new()
+            {
+                Header = LocaleManager.Instance[key],
+                IsVisible = visible,
+                IsEnabled = enabled,
+                Command = command,
+                CommandParameter = commandParameter,
+                Gesture = gesture,
+            };
+            return item;
+        }
+
+        private static NativeMenuItem Item(string header, ICommand command = null, object commandParameter = null,
+            KeyGesture gesture = null, bool visible = true, bool enabled = true)
+        {
+            NativeMenuItem item = new()
+            {
+                Header = header,
+                IsVisible = visible,
+                IsEnabled = enabled,
+                Command = command,
+                CommandParameter = commandParameter,
+                Gesture = gesture,
+            };
+            return item;
+        }
+
+        private static NativeMenuItem ToggleItem(LocaleKeys key, ICommand command, bool isChecked,
+            KeyGesture gesture = null, bool visible = true, bool enabled = true)
+        {
+            NativeMenuItem item = new()
+            {
+                Header = LocaleManager.Instance[key],
+                IsVisible = visible,
+                IsEnabled = enabled,
+                Command = command,
+                Gesture = gesture,
+                IsChecked = isChecked,
+                ToggleType = NativeMenuItemToggleType.CheckBox,
+            };
+            return item;
+        }
+
+        #region NativeMenu item references
+        private NativeMenuItem profileItem;
+
+        private NativeMenuItem loadAppItem, loadFolderItem, fileAssocItem;
+        private NativeMenuItemSeparator fileAssocSeparator;
+        private NativeMenuItem changeLanguageItem;
+        private NativeMenuItem actionsGameRunningItem, actionsNoGameItem;
+        private NativeMenuItem pauseItem, resumeItem, stopItem, restartItem;
+        private NativeMenuItem scanAmiiboItem, scanAmiiboBinItem, skylanderItem;
+        private NativeMenuItem screenshotItem, hideUiItem;
+        private NativeMenuItem startCaptureItem, endCaptureItem, discardCaptureItem;
+        private NativeMenuItemSeparator renderDocSeparator;
+        private NativeMenuItem toggleFileTypesItem;
+
+        #endregion
+
+        private NativeMenu BuildNativeMenuLanguageItems()
+        {
+            const string LanguagesPath = "Ryujinx/Assets/Languages.json";
+
+            string languageJson = EmbeddedResources.ReadAllText(LanguagesPath);
+            string currentLanguageCode = LocaleManager.Instance.CurrentLanguageCode;
+
+            LanguagesJson languages = JsonHelper.Deserialize(languageJson, LanguagesJsonContext.Default.LanguagesJson);
+
+            NativeMenu languageMenu = new();
+            foreach ((string code, string language) in languages.Languages)
+            {
+                string languageName = string.IsNullOrEmpty(language) ? code : language;
+
+                NativeMenuItem item = new()
+                {
+                    Header = code == currentLanguageCode ? $"{languageName}  ✔" : languageName,
+                    Command = Commands.Create(() => MainWindowViewModel.ChangeLanguage(code))
+                };
+                languageMenu.Add(item);
+            }
+
+            return languageMenu;
+        }
+
+        private void BuildNativeMenuFileTypeItems()
+        {
+            NativeMenu fileTypesMenu = new();
+            foreach (FileTypes fileType in Enum.GetValues<FileTypes>())
+            {
+                string fileName = Enum.GetName(fileType)!;
+
+                NativeMenuItem item = new()
+                {
+                    Header = $".{fileName}",
+                    IsChecked = fileType.GetConfigValue(ConfigurationState.Instance.UI.ShownFileTypes),
+                    ToggleType = NativeMenuItemToggleType.CheckBox,
+                    Command = Commands.Create(() => ToggleFileType(fileName))
+                };
+                fileTypesMenu.Add(item);
+            }
+            toggleFileTypesItem.Menu = fileTypesMenu;
+        }
+
+        private void OnNativeMenuLocaleChanged()
+        {
+            changeLanguageItem.Menu = BuildNativeMenuLanguageItems();
+            BuildNativeMenuFileTypeItems();
+        }
+
+        private async Task OpenSettings()
+        {
+            SettingsWindow = new(VirtualFileSystem, ContentManager);
+
+            Rainbow.Enable();
+
+            if (ViewModel.SelectedApplication is null)
+            {
+                await StyleableAppWindow.ShowAsync(SettingsWindow);
+            }
+            else
+            {
+                bool customConfigExists = File.Exists(Program.GetDirGameUserConfig(ViewModel.SelectedApplication.IdString));
+
+                if (!ViewModel.IsGameRunning || !customConfigExists)
+                {
+                    await SettingsWindow.ShowDialog(this);
+                }
+                else
+                {
+                    await StyleableAppWindow.ShowAsync(new GameSpecificSettingsWindow(ViewModel, customConfigExists));
+                }
+            }
+
+            Rainbow.Disable();
+            Rainbow.Reset();
+
+            SettingsWindow = null;
+
+            ViewModel.LoadConfigurableHotKeys();
+        }
+
+        private AppletMetadata MiiEditor => new(ViewModel.ContentManager, LocaleManager.Instance[LocaleKeys.MenuBar_Actions_MiiEditorButton], 0x0100000000001009);
+
+        private async Task OpenMiiEditor()
+        {
+            if (!MiiEditor.CanStart(out var appData, out var nacpData))
+                return;
+
+            await ViewModel.LoadApplication(appData, ViewModel.IsFullScreen || ViewModel.StartGamesInFullscreen, nacpData);
+        }
+
+        private void ChangeWindowSize(string resolution)
+        {
+            (int resolutionWidth, int resolutionHeight) = resolution.Split(' ', 2)
+                .Into(parts =>
+                    (int.Parse(parts[0]), int.Parse(parts[1]))
+                );
+
+            double barsHeight = (StatusBarHeight + MenuBarHeight) +
+                (ConfigurationState.Instance.ShowOldUI ? (int)TitleBar.Height : 0);
+
+            double windowWidthScaled = (resolutionWidth * Program.WindowScaleFactor);
+            double windowHeightScaled = ((resolutionHeight + barsHeight) * Program.WindowScaleFactor);
+
+            Dispatcher.UIThread.Post(() =>
+            {
+                ViewModel.WindowState = WindowState.Normal;
+
+                Arrange(new Rect(Position.X, Position.Y, windowWidthScaled, windowHeightScaled));
+            });
         }
 
         /// <summary>

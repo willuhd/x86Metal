@@ -56,18 +56,6 @@
         <Grid
             HorizontalAlignment="Stretch"
             VerticalAlignment="Stretch" ColumnDefinitions="*" RowDefinitions="Auto,*,Auto">
-            <StackPanel
-                Name="MenuBar"
-                MinHeight="35"
-                Grid.Row="0"
-                Margin="0"
-                HorizontalAlignment="Stretch"
-                VerticalAlignment="Stretch"
-                IsVisible="{Binding ShowMenuAndStatusBar}"
-                Orientation="Vertical">
-                <main:MainMenuBarView
-                    Name="MenuBarView" />
-            </StackPanel>
             <ContentControl
                 Name="MainContent"
                 Grid.Row="1"
