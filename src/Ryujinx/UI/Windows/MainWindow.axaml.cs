@@ -221,7 +221,8 @@ namespace Ryujinx.Ava.UI.Windows
             profileItem = Item(LocaleKeys.MenuBar_Options_UserProfilesButton, Cmd(() => ViewModel.ManageProfiles()), enabled: ViewModel.EnableNonGameRunningControls);
             sub.Add(profileItem);
             sub.Add(new NativeMenuItemSeparator());
-            sub.Add(Item(LocaleKeys.MenuBar_Options_SettingsButton, Commands.Create(OpenSettings)));
+            sub.Add(Item(LocaleKeys.MenuBar_Options_SettingsButton, Commands.Create(OpenSettings),
+                gesture: KeyGesture.Parse(OperatingSystem.IsMacOS() ? "Cmd+OemComma" : "Ctrl+OemComma")));
             return sub;
         }
 
