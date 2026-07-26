@@ -2005,10 +2005,10 @@ namespace Ryujinx.Ava.UI.ViewModels
                 return;
             }
 
-            IsGameRunning = false;
-
             Dispatcher.UIThread.InvokeAsync(async () =>
             {
+                IsGameRunning = false;
+
                 ShowMenuAndStatusBar = true;
                 ShowContent = true;
                 ShowLoadProgress = false;

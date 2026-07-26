@@ -139,6 +139,12 @@ namespace Ryujinx.Graphics.Metal
         {
             _requestedWidth = width;
             _requestedHeight = height;
+
+            if (width > 0 && height > 0)
+            {
+                NSRect rect = new(width, height, 0, 0);
+                ObjectiveC.objc_msgSend(_metalLayer, "setDrawableSize:", rect);
+            }
         }
         
         public void ChangeVSyncMode(VSyncMode vSyncMode)
