@@ -22,12 +22,10 @@ dotnet publish "$ROOT/src/Ryujinx" \
     -p:Version=1.0.0-dev \
     -p:SourceRevisionId=local
 
-echo "\n\n3. Removing aarch64-only JIT dylib"
-echo "===================================\n"
+echo "\n\n3. Removing aarch64-only JIT dylib..."
 rm -rf "$PUBLISH/libarmeilleure-jitsupport.dylib"
 
-echo "\n\n4. Headerpad workaround for libspirv-cross.dylib"
-echo "================================================\n"
+echo "4. Headerpad workaround for libspirv-cross.dylib..."
 # Silk.NET.SPIRV.Cross.Native ships libspirv-cross.dylib without enough headerpad
 # for install_name_tool. Move it out, bundle, then copy back.
 # The rpath @executable_path/../Frameworks/ handles resolution at runtime.
@@ -44,9 +42,8 @@ cd "$ROOT/distribution/macos"
     "$BUILD" \
     "$ROOT/distribution/macos/entitlements.xml"
 
-echo "\n\n6. Restoring libspirv-cross.dylib to Frameworks"
-echo "===============================================\n"
+echo "\n\n6. Restoring libspirv-cross.dylib to Frameworks..."
 cp "$TMPDIR/libspirv-cross.dylib" "$BUILD/Ryujinx.app/Contents/Frameworks/"
 rm -rf "$TMPDIR"
 
-echo "\n\nDone: $BUILD/Ryujinx.app"
+echo "Done: $BUILD/Ryujinx.app\n\n"
