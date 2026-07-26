@@ -46,10 +46,7 @@ namespace Ryujinx.Graphics.Metal
         {
             if (_requestedWidth != 0 && _requestedHeight != 0)
             {
-                // TODO: This is actually a CGSize, but there is no overload for that, so fill the first two fields of rect with the size.
-                NSRect rect = new(_requestedWidth, _requestedHeight, 0, 0);
-
-                ObjectiveC.objc_msgSend(_metalLayer, "setDrawableSize:", rect);
+                ObjCNative.SetDrawableSize(_metalLayer.NativePtr, new Selector("setDrawableSize:").SelPtr, _requestedWidth, _requestedHeight);
 
                 _requestedWidth = 0;
                 _requestedHeight = 0;
@@ -142,8 +139,7 @@ namespace Ryujinx.Graphics.Metal
 
             if (width > 0 && height > 0)
             {
-                NSRect rect = new(width, height, 0, 0);
-                ObjectiveC.objc_msgSend(_metalLayer, "setDrawableSize:", rect);
+                ObjCNative.SetDrawableSize(_metalLayer.NativePtr, new Selector("setDrawableSize:").SelPtr, width, height);
             }
         }
         
