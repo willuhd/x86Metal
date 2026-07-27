@@ -224,7 +224,9 @@ namespace Ryujinx.Graphics.Metal
 
             if (maxThreads == 0)
             {
-                throw new InvalidOperationException($"Local thread size for compute cannot be 0 in any dimension.");
+                Logger.Warning?.Print(LogClass.Gpu, "Compute shader has zero local thread size, defaulting to (1,1,1).");
+                localSize = new ComputeSize(1, 1, 1);
+                maxThreads = 1;
             }
 
             MTLComputePipelineDescriptor descriptor = new()

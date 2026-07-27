@@ -139,12 +139,17 @@ namespace Ryujinx.Graphics.Metal
             ProgramCount++;
             MslBindingMap bindingMap = MslBindingMap.Build(info.ResourceLayout.SetUsages);
             ShaderSource[] mslShaders = new ShaderSource[shaders.Length];
+            ComputeSize computeLocalSize = default;
             for (int i = 0; i < shaders.Length; i++)
             {
                 ShaderSource shader = shaders[i];
                 if (shader.BinaryCode != null && shader.BinaryCode.Length > 0)
                 {
-                    string msl = SpirvCompiler.CompileToMsl(shader.BinaryCode, shader.Stage, bindingMap);
+                    string msl = SpirvCompiler.CompileToMsl(shader.BinaryCode, shader.Stage, bindingMap, out ComputeSize localSize);
+                    if (shader.Stage == ShaderStage.Compute)
+                    {
+                        computeLocalSize = localSize;
+                    }
                     mslShaders[i] = new ShaderSource(msl, shader.Stage, TargetLanguage.Msl);
                 }
                 else if (shader.Code != null && shader.Language == TargetLanguage.Msl)
@@ -160,7 +165,7 @@ namespace Ryujinx.Graphics.Metal
                     mslShaders[i] = shader;
                 }
             }
-            return new Program(this, _device, mslShaders, info.ResourceLayout, bindingMap);
+            return new Program(this, _device, mslShaders, info.ResourceLayout, bindingMap, computeLocalSize: computeLocalSize);
         }
 
         public ISampler CreateSampler(SamplerCreateInfo info)

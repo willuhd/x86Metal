@@ -39,6 +39,13 @@ namespace Ryujinx.Graphics.Metal
 
         public static unsafe string CompileToMsl(byte[] spirv, ShaderStage stage, MslBindingMap map = null)
         {
+            return CompileToMsl(spirv, stage, map, out _);
+        }
+
+        public static unsafe string CompileToMsl(byte[] spirv, ShaderStage stage, MslBindingMap map, out ComputeSize computeLocalSize)
+        {
+            computeLocalSize = default;
+
             lock (_compileLock)
             {
                 Context* context = null;
@@ -132,6 +139,14 @@ namespace Ryujinx.Graphics.Metal
                         {
                             EmitStageBindings(compiler, model, stageBindings);
                         }
+                    }
+
+                    if (stage == ShaderStage.Compute)
+                    {
+                        uint localSizeX = _cross.CompilerGetExecutionModeArgumentByIndex(compiler, Silk.NET.SPIRV.ExecutionMode.LocalSize, 0);
+                        uint localSizeY = _cross.CompilerGetExecutionModeArgumentByIndex(compiler, Silk.NET.SPIRV.ExecutionMode.LocalSize, 1);
+                        uint localSizeZ = _cross.CompilerGetExecutionModeArgumentByIndex(compiler, Silk.NET.SPIRV.ExecutionMode.LocalSize, 2);
+                        computeLocalSize = new ComputeSize((int)localSizeX, (int)localSizeY, (int)localSizeZ);
                     }
 
                     byte* compiledPtr;
