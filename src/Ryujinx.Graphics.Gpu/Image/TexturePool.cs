@@ -554,7 +554,7 @@ namespace Ryujinx.Graphics.Gpu.Image
             Target target = descriptor.UnpackTextureTarget().Convert((samplesInX | samplesInY) != 1);
 
             int width = target == Target.TextureBuffer ? descriptor.UnpackBufferTextureWidth() : descriptor.UnpackWidth();
-            int height = descriptor.UnpackHeight();
+            int height = target == Target.TextureBuffer ? 1 : descriptor.UnpackHeight();
 
             if (target is Target.Texture2DMultisample or Target.Texture2DMultisampleArray)
             {
