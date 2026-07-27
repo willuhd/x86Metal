@@ -8,8 +8,9 @@
 ## `.agents` folder
 Designed for agents to read/write to.
 - `changelogs`: Place for agent session changelogs and summaries.
-- `workflows`: Build and debug scripts.
-  - **Build the .app**: Run `.agents/workflows/build.sh` from project root. Note: `libspirv-cross.dylib` from Silk.NET.SPIRV.Cross.Native lacks headerpad for `install_name_tool` — the script handles this by moving it out pre-bundle and copying it back post-bundle (the rpath `@executable_path/../Frameworks/` resolves it at runtime).
+- `workflows`: For building and debugging.
+  - Build the .app bundle: `.agents/workflows/build.sh` (run from project root). Note: `libspirv-cross.dylib` from Silk.NET.SPIRV.Cross.Native lacks headerpad for `install_name_tool` — the script handles this by moving it out pre-bundle and copying it back post-bundle (the rpath `@executable_path/../Frameworks/` resolves it at runtime).
+  - Smoke-test/debug cycle: `.agents/workflows/loop.md` — diagnose a crash, ground with web search, fix, rebuild, and verify.
 
 ## `refs` folder
 **Read-only reference source code. Do NOT modify anything in `refs/`.** May be helpful as reference for the current project.
