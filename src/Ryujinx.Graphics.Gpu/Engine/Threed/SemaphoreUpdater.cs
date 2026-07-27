@@ -167,7 +167,7 @@ namespace Ryujinx.Graphics.Gpu.Engine.Threed
 
                 if (counter?.Invalid != true)
                 {
-                    _channel.MemoryManager.Write(gpuVa, counterData);
+                    _channel.MemoryManager?.Write(gpuVa, counterData);
                 }
             }
 
