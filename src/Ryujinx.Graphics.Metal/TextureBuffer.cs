@@ -55,7 +55,7 @@ namespace Ryujinx.Graphics.Metal
                 DisposableBuffer buffer = _buffer.Get(Pipeline.Cbs, _offset, _size, write);
 
                 _descriptor.Width = (uint)(_size / Info.BytesPerPixel);
-                MtlTexture = buffer.Value.NewTexture(_descriptor, (ulong)_offset, (ulong)_size);
+                MtlTexture = buffer.Value.NewTexture(_descriptor, (ulong)_offset, (ulong)((_size + 255) & ~255));
             }
 
             _storageDirty = false;
