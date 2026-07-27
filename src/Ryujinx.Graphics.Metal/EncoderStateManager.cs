@@ -1654,22 +1654,27 @@ namespace Ryujinx.Graphics.Metal
 
                                 ref TextureRef tex = ref _currentState.TextureRefs[index];
                                 IntPtr nativePtr = AddressForTexture(ref tex);
-                                if (nativePtr == IntPtr.Zero) continue;
+                                bool inMap = program.BindingMap.Compute.TryGetValue(((int)setIndex, index), out MslIndex mIdx);
 
-                                MTLTexture mtlTexture = new MTLTexture(nativePtr);
-                                if (program.BindingMap.Compute.TryGetValue(((int)setIndex, index), out MslIndex mIdx))
+                                if (nativePtr != IntPtr.Zero)
                                 {
-                                    bindings.Textures.Add(new TextureResource(mtlTexture, mIdx.Texture));
-                                }
-                                AddResource(nativePtr, MTLResourceUsage.Read, in bindings);
-
-                                if (tex.Sampler != null)
-                                {
-                                    MTLSamplerState samplerState = tex.Sampler.Get(_pipeline.Cbs).Value;
-                                    if (program.BindingMap.Compute.TryGetValue(((int)setIndex, index), out MslIndex mIdxS))
+                                    MTLTexture mtlTexture = new MTLTexture(nativePtr);
+                                    if (inMap)
                                     {
-                                        bindings.Samplers.Add(new SamplerResource(samplerState, mIdxS.Sampler));
+                                        bindings.Textures.Add(new TextureResource(mtlTexture, mIdx.Texture));
                                     }
+                                    AddResource(nativePtr, MTLResourceUsage.Read, in bindings);
+
+                                    if (tex.Sampler != null && inMap)
+                                    {
+                                        MTLSamplerState samplerState = tex.Sampler.Get(_pipeline.Cbs).Value;
+                                        bindings.Samplers.Add(new SamplerResource(samplerState, mIdx.Sampler));
+                                    }
+                                }
+                                else if (inMap)
+                                {
+                                    bindings.Textures.Add(new TextureResource(_pipeline.DummyTexture, mIdx.Texture));
+                                    bindings.Samplers.Add(new SamplerResource(_pipeline.DummySampler, mIdx.Sampler));
                                 }
                             }
                         }
@@ -1682,6 +1687,8 @@ namespace Ryujinx.Graphics.Metal
                                 TextureRef[] textures = textureArray.GetTextureRefs();
                                 Auto<DisposableSampler>[] samplers = new Auto<DisposableSampler>[textures.Length];
 
+                                bool inMap = program.BindingMap.Compute.TryGetValue(((int)setIndex, segment.Binding), out MslIndex mIdx);
+
                                 for (int i = 0; i < textures.Length; i++)
                                 {
                                     TextureRef tex = textures[i];
@@ -1692,22 +1699,30 @@ namespace Ryujinx.Graphics.Metal
                                     if (nativePtr != IntPtr.Zero)
                                     {
                                         MTLTexture mtlTexture = new MTLTexture(nativePtr);
-                                        if (program.BindingMap.Compute.TryGetValue(((int)setIndex, segment.Binding), out MslIndex mIdx))
+                                        if (inMap)
                                         {
                                             bindings.Textures.Add(new TextureResource(mtlTexture, mIdx.Texture + (ulong)i));
                                         }
                                         AddResource(nativePtr, MTLResourceUsage.Read, in bindings);
                                     }
+                                    else if (inMap)
+                                    {
+                                        bindings.Textures.Add(new TextureResource(_pipeline.DummyTexture, mIdx.Texture + (ulong)i));
+                                    }
                                 }
 
-                                foreach (Auto<DisposableSampler> sampler in samplers)
+                                if (inMap)
                                 {
-                                    if (sampler != null)
+                                    foreach (Auto<DisposableSampler> sampler in samplers)
                                     {
-                                        MTLSamplerState samplerState = sampler.Get(_pipeline.Cbs).Value;
-                                        if (program.BindingMap.Compute.TryGetValue(((int)setIndex, segment.Binding), out MslIndex mIdx))
+                                        if (sampler != null)
                                         {
+                                            MTLSamplerState samplerState = sampler.Get(_pipeline.Cbs).Value;
                                             bindings.Samplers.Add(new SamplerResource(samplerState, mIdx.Sampler));
+                                        }
+                                        else
+                                        {
+                                            bindings.Samplers.Add(new SamplerResource(_pipeline.DummySampler, mIdx.Sampler));
                                         }
                                     }
                                 }
@@ -1716,18 +1731,26 @@ namespace Ryujinx.Graphics.Metal
                             {
                                 TextureBuffer[] bufferTextures = textureArray.GetBufferTextureRefs();
 
+                                bool inMap = program.BindingMap.Compute.TryGetValue(((int)setIndex, segment.Binding), out MslIndex mIdx);
+
                                 for (int i = 0; i < bufferTextures.Length; i++)
                                 {
                                     TextureBuffer bufferTexture = bufferTextures[i];
                                     IntPtr nativePtr = AddressForTextureBuffer(ref bufferTexture);
-                                    if (nativePtr == IntPtr.Zero) continue;
 
-                                    MTLTexture mtlTexture = new MTLTexture(nativePtr);
-                                    if (program.BindingMap.Compute.TryGetValue(((int)setIndex, segment.Binding), out MslIndex mIdx))
+                                    if (nativePtr != IntPtr.Zero)
                                     {
-                                        bindings.Textures.Add(new TextureResource(mtlTexture, mIdx.Texture + (ulong)i));
+                                        MTLTexture mtlTexture = new MTLTexture(nativePtr);
+                                        if (inMap)
+                                        {
+                                            bindings.Textures.Add(new TextureResource(mtlTexture, mIdx.Texture + (ulong)i));
+                                        }
+                                        AddResource(nativePtr, MTLResourceUsage.Read, in bindings);
                                     }
-                                    AddResource(nativePtr, MTLResourceUsage.Read, in bindings);
+                                    else if (inMap)
+                                    {
+                                        bindings.Textures.Add(new TextureResource(_pipeline.DummyTexture, mIdx.Texture + (ulong)i));
+                                    }
                                 }
                             }
                         }
@@ -1741,14 +1764,21 @@ namespace Ryujinx.Graphics.Metal
 
                                 ref ImageRef img = ref _currentState.ImageRefs[index];
                                 IntPtr nativePtr = AddressForImage(ref img);
-                                if (nativePtr == IntPtr.Zero) continue;
+                                bool inMap = program.BindingMap.Compute.TryGetValue(((int)setIndex, index), out MslIndex mIdx);
 
-                                MTLTexture mtlTexture = new MTLTexture(nativePtr);
-                                if (program.BindingMap.Compute.TryGetValue(((int)setIndex, index), out MslIndex mIdx))
+                                if (nativePtr != IntPtr.Zero)
                                 {
-                                    bindings.Textures.Add(new TextureResource(mtlTexture, mIdx.Texture));
+                                    MTLTexture mtlTexture = new MTLTexture(nativePtr);
+                                    if (inMap)
+                                    {
+                                        bindings.Textures.Add(new TextureResource(mtlTexture, mIdx.Texture));
+                                    }
+                                    AddResource(nativePtr, MTLResourceUsage.Read | MTLResourceUsage.Write, in bindings);
                                 }
-                                AddResource(nativePtr, MTLResourceUsage.Read | MTLResourceUsage.Write, in bindings);
+                                else if (inMap)
+                                {
+                                    bindings.Textures.Add(new TextureResource(_pipeline.DummyTexture, mIdx.Texture));
+                                }
                             }
                         }
                         else
@@ -1759,36 +1789,52 @@ namespace Ryujinx.Graphics.Metal
                             {
                                 TextureRef[] images = imageArray.GetTextureRefs();
 
+                                bool inMap = program.BindingMap.Compute.TryGetValue(((int)setIndex, segment.Binding), out MslIndex mIdx);
+
                                 for (int i = 0; i < images.Length; i++)
                                 {
                                     TextureRef img = images[i];
                                     IntPtr nativePtr = AddressForTexture(ref img);
-                                    if (nativePtr == IntPtr.Zero) continue;
 
-                                    MTLTexture mtlTexture = new MTLTexture(nativePtr);
-                                    if (program.BindingMap.Compute.TryGetValue(((int)setIndex, segment.Binding), out MslIndex mIdx))
+                                    if (nativePtr != IntPtr.Zero)
                                     {
-                                        bindings.Textures.Add(new TextureResource(mtlTexture, mIdx.Texture + (ulong)i));
+                                        MTLTexture mtlTexture = new MTLTexture(nativePtr);
+                                        if (inMap)
+                                        {
+                                            bindings.Textures.Add(new TextureResource(mtlTexture, mIdx.Texture + (ulong)i));
+                                        }
+                                        AddResource(nativePtr, MTLResourceUsage.Read | MTLResourceUsage.Write, in bindings);
                                     }
-                                    AddResource(nativePtr, MTLResourceUsage.Read | MTLResourceUsage.Write, in bindings);
+                                    else if (inMap)
+                                    {
+                                        bindings.Textures.Add(new TextureResource(_pipeline.DummyTexture, mIdx.Texture + (ulong)i));
+                                    }
                                 }
                             }
                             else
                             {
                                 TextureBuffer[] bufferImages = imageArray.GetBufferTextureRefs();
 
+                                bool inMap = program.BindingMap.Compute.TryGetValue(((int)setIndex, segment.Binding), out MslIndex mIdx);
+
                                 for (int i = 0; i < bufferImages.Length; i++)
                                 {
                                     TextureBuffer bufferImage = bufferImages[i];
                                     IntPtr nativePtr = AddressForTextureBuffer(ref bufferImage);
-                                    if (nativePtr == IntPtr.Zero) continue;
 
-                                    MTLTexture mtlTexture = new MTLTexture(nativePtr);
-                                    if (program.BindingMap.Compute.TryGetValue(((int)setIndex, segment.Binding), out MslIndex mIdx))
+                                    if (nativePtr != IntPtr.Zero)
                                     {
-                                        bindings.Textures.Add(new TextureResource(mtlTexture, mIdx.Texture + (ulong)i));
+                                        MTLTexture mtlTexture = new MTLTexture(nativePtr);
+                                        if (inMap)
+                                        {
+                                            bindings.Textures.Add(new TextureResource(mtlTexture, mIdx.Texture + (ulong)i));
+                                        }
+                                        AddResource(nativePtr, MTLResourceUsage.Read | MTLResourceUsage.Write, in bindings);
                                     }
-                                    AddResource(nativePtr, MTLResourceUsage.Read | MTLResourceUsage.Write, in bindings);
+                                    else if (inMap)
+                                    {
+                                        bindings.Textures.Add(new TextureResource(_pipeline.DummyTexture, mIdx.Texture + (ulong)i));
+                                    }
                                 }
                             }
                         }

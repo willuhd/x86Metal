@@ -16,6 +16,7 @@ namespace Ryujinx.Graphics.Metal
 
         private int _bufferCount;
         private Auto<DisposableBuffer> _buffer;
+        private bool _storageDirty = true;
 
         public TextureBuffer(MTLDevice device, MetalRenderer renderer, Pipeline pipeline, TextureCreateInfo info) : base(device, renderer, pipeline, info)
         {
@@ -35,6 +36,11 @@ namespace Ryujinx.Graphics.Metal
 
         public void RebuildStorage(bool write)
         {
+            if (!_storageDirty && MtlTexture != IntPtr.Zero)
+            {
+                return;
+            }
+
             if (MtlTexture != IntPtr.Zero)
             {
                 MtlTexture.Dispose();
@@ -51,6 +57,8 @@ namespace Ryujinx.Graphics.Metal
                 _descriptor.Width = (uint)(_size / Info.BytesPerPixel);
                 MtlTexture = buffer.Value.NewTexture(_descriptor, (ulong)_offset, (ulong)_size);
             }
+
+            _storageDirty = false;
         }
 
         public void CopyTo(ITexture destination, int firstLayer, int firstLevel)
@@ -120,6 +128,7 @@ namespace Ryujinx.Graphics.Metal
             _bufferCount = Renderer.BufferManager.BufferCount;
 
             _buffer = Renderer.BufferManager.GetBuffer(_bufferHandle, false);
+            _storageDirty = true;
         }
 
         public override void Release()

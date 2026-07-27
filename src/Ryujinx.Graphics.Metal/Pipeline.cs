@@ -37,6 +37,9 @@ namespace Ryujinx.Graphics.Metal
         internal CommandBufferEncoder Encoders => Cbs.Encoders;
         internal EncoderType CurrentEncoderType => Encoders.CurrentEncoderType;
 
+        internal MTLTexture DummyTexture { get; private set; }
+        internal MTLSamplerState DummySampler { get; private set; }
+
         public Pipeline(MTLDevice device, MetalRenderer renderer)
         {
             _device = device;
@@ -45,6 +48,32 @@ namespace Ryujinx.Graphics.Metal
             renderer.CommandBufferPool.Initialize(this);
 
             CommandBuffer = (Cbs = _renderer.CommandBufferPool.Rent()).CommandBuffer;
+
+            CreatePlaceholders();
+        }
+
+        private void CreatePlaceholders()
+        {
+            using MTLTextureDescriptor texDesc = new()
+            {
+                PixelFormat = MTLPixelFormat.RGBA8Unorm,
+                Width = 1,
+                Height = 1,
+                Depth = 1,
+                MipmapLevelCount = 1,
+                Usage = MTLTextureUsage.ShaderRead,
+                TextureType = MTLTextureType.Type2D,
+            };
+            DummyTexture = _device.NewTexture(texDesc);
+
+            using MTLSamplerDescriptor sampDesc = new()
+            {
+                MinFilter = MTLSamplerMinMagFilter.Linear,
+                MagFilter = MTLSamplerMinMagFilter.Linear,
+                SAddressMode = MTLSamplerAddressMode.ClampToEdge,
+                TAddressMode = MTLSamplerAddressMode.ClampToEdge,
+            };
+            DummySampler = _device.NewSamplerState(sampDesc);
         }
 
         internal void InitEncoderStateManager(BufferManager bufferManager)
@@ -871,6 +900,8 @@ namespace Ryujinx.Graphics.Metal
         public void Dispose()
         {
             EndCurrentPass();
+            DummyTexture.Dispose();
+            DummySampler.Dispose();
             _encoderStateManager.Dispose();
         }
     }
