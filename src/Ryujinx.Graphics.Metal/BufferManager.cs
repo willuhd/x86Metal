@@ -62,16 +62,50 @@ namespace Ryujinx.Graphics.Metal
             StagingBuffer = new StagingBuffer(_renderer, this);
         }
 
+        // Must match Ryujinx.Graphics.Shader.Constants.ConstantBufferSize (0x10000).
+        // SPIR-V → MSL translation declares every uniform block at this size.
+        private const int ConstantBufferSize = 0x10000;
+
+        /// <summary>
+        /// Metal validates that <c>buffer.length - offset &gt;= sizeof(MSL constant argument)</c>
+        /// when binding a <c>constant</c> address-space buffer. Ryujinx shaders declare uniform
+        /// blocks at <see cref="ConstantBufferSize"/> (64 KiB). Unlike Vulkan, Metal has no
+        /// range/size parameter on setVertexBuffer/setFragmentBuffer — only an offset — so the
+        /// remaining MTLBuffer length must cover the full declared UBO.
+        /// Pad every allocation so any offset into the guest-visible [0, logicalSize) range
+        /// still has enough trailing bytes. <see cref="BufferHolder.Size"/> stays logical.
+        /// </summary>
+        private static int MetalAllocationSize(int logicalSize)
+        {
+            long padded = (long)logicalSize + ConstantBufferSize;
+            if (padded > int.MaxValue)
+            {
+                return int.MaxValue;
+            }
+
+            return (int)padded;
+        }
+
         public BufferHandle Create(nint pointer, int size)
         {
-            // TODO: This is the wrong Metal method, we need no-copy which SharpMetal isn't giving us.
-            MTLBuffer buffer = _device.NewBuffer(pointer, (ulong)size, MTLResourceOptions.ResourceStorageModeShared);
+            // Allocate padded storage and copy guest bytes. SharpMetal has no reliable
+            // no-copy path that also allows trailing padding for constant-buffer validation.
+            int allocSize = MetalAllocationSize(size);
+            MTLBuffer buffer = _device.NewBuffer((ulong)allocSize, MTLResourceOptions.ResourceStorageModeShared);
 
             if (buffer == IntPtr.Zero)
             {
                 Logger.Error?.PrintMsg(LogClass.Gpu, $"Failed to create buffer with size 0x{size:X}, and pointer 0x{pointer:X}.");
 
                 return BufferHandle.Null;
+            }
+
+            if (pointer != IntPtr.Zero && size > 0)
+            {
+                unsafe
+                {
+                    Buffer.MemoryCopy((void*)pointer, (void*)buffer.Contents, allocSize, size);
+                }
             }
 
             BufferHolder holder = new(_renderer, _pipeline, buffer, size);
@@ -123,7 +157,8 @@ namespace Ryujinx.Graphics.Metal
 
         public BufferHolder Create(int size)
         {
-            MTLBuffer buffer = _device.NewBuffer((ulong)size, MTLResourceOptions.ResourceStorageModeShared);
+            int allocSize = MetalAllocationSize(size);
+            MTLBuffer buffer = _device.NewBuffer((ulong)allocSize, MTLResourceOptions.ResourceStorageModeShared);
 
             if (buffer != IntPtr.Zero)
             {
@@ -172,6 +207,16 @@ namespace Ryujinx.Graphics.Metal
             if (TryGetBuffer(handle, out BufferHolder holder))
             {
                 return holder.GetBufferI8ToI16(cbs, offset, size);
+            }
+
+            return null;
+        }
+
+        public Auto<DisposableBuffer> GetAlignedVertexBuffer(CommandBufferScoped cbs, BufferHandle handle, int offset, int size, int stride, int alignment)
+        {
+            if (TryGetBuffer(handle, out BufferHolder holder))
+            {
+                return holder.GetAlignedVertexBuffer(cbs, offset, size, stride, alignment);
             }
 
             return null;

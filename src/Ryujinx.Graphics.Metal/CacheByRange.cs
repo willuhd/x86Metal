@@ -40,6 +40,34 @@ namespace Ryujinx.Graphics.Metal
     }
 
     [SupportedOSPlatform("macos")]
+    struct AlignedVertexBufferCacheKey : ICacheKey
+    {
+        private readonly int _stride;
+        private readonly int _alignment;
+
+        public AlignedVertexBufferCacheKey(MetalRenderer renderer, int stride, int alignment)
+        {
+            _stride = stride;
+            _alignment = alignment;
+        }
+
+        public readonly bool KeyEqual(ICacheKey other)
+        {
+            return other is AlignedVertexBufferCacheKey entry &&
+                entry._stride == _stride &&
+                entry._alignment == _alignment;
+        }
+
+        public readonly void SetBuffer(Auto<DisposableBuffer> buffer)
+        {
+        }
+
+        public readonly void Dispose()
+        {
+        }
+    }
+
+    [SupportedOSPlatform("macos")]
     readonly struct TopologyConversionCacheKey : ICacheKey
     {
         private readonly IndexBufferPattern _pattern;
