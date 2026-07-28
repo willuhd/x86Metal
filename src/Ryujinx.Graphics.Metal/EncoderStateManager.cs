@@ -721,12 +721,36 @@ namespace Ryujinx.Graphics.Metal
             {
                 Rectangle<int> region = regions[i];
 
+                // Guest / Maxwell scissors use signed extents and may include the
+                // "disabled" sentinel (0, 0, 0xffff, 0xffff). Normalize to a
+                // non-negative rectangle before storing; Metal clamp happens at
+                // apply time against the current render-pass size.
+                long left = region.X;
+                long top = region.Y;
+                long right = (long)region.X + region.Width;
+                long bottom = (long)region.Y + region.Height;
+
+                if (right < left)
+                {
+                    (left, right) = (right, left);
+                }
+
+                if (bottom < top)
+                {
+                    (top, bottom) = (bottom, top);
+                }
+
+                left = Math.Max(0, left);
+                top = Math.Max(0, top);
+                right = Math.Max(left, right);
+                bottom = Math.Max(top, bottom);
+
                 _currentState.Scissors[i] = new MTLScissorRect
                 {
-                    height = (ulong)region.Height,
-                    width = (ulong)region.Width,
-                    x = (ulong)region.X,
-                    y = (ulong)region.Y
+                    x = (ulong)left,
+                    y = (ulong)top,
+                    width = (ulong)(right - left),
+                    height = (ulong)(bottom - top)
                 };
             }
 
@@ -1010,6 +1034,69 @@ namespace Ryujinx.Graphics.Metal
             renderCommandEncoder.SetDepthBias(_currentState.DepthBias, _currentState.SlopeScale, _currentState.Clamp);
         }
 
+        /// <summary>
+        /// Metal requires every scissor rect to lie completely within the current
+        /// render attachment (see MTLRenderCommandEncoder.setScissorRect). Maxwell /
+        /// NVN and Vulkan allow larger scissors (the GPU layer uses 0xffff×0xffff as
+        /// "scissor disabled"). Clamp like Dolphin's Metal backend (ClampUL to
+        /// framebuffer size) so validation and the driver stay happy without
+        /// changing guest-visible scissor semantics.
+        /// </summary>
+        private void GetRenderPassSize(out ulong width, out ulong height)
+        {
+            for (int i = 0; i < Constants.MaxColorAttachments; i++)
+            {
+                if (_currentState.RenderTargets[i] is Texture color)
+                {
+                    width = (ulong)Math.Max(1, color.Width);
+                    height = (ulong)Math.Max(1, color.Height);
+                    return;
+                }
+            }
+
+            if (_currentState.DepthStencil is Texture depth)
+            {
+                width = (ulong)Math.Max(1, depth.Width);
+                height = (ulong)Math.Max(1, depth.Height);
+                return;
+            }
+
+            // No attachments yet — avoid setting an unbounded scissor.
+            width = 1;
+            height = 1;
+        }
+
+        private static MTLScissorRect ClampScissorToRenderPass(MTLScissorRect scissor, ulong passWidth, ulong passHeight)
+        {
+            // Origin outside the pass → empty (fully culled) scissor.
+            if (scissor.x >= passWidth || scissor.y >= passHeight)
+            {
+                return new MTLScissorRect { x = 0, y = 0, width = 0, height = 0 };
+            }
+
+            ulong width = scissor.width;
+            ulong height = scissor.height;
+
+            // Metal validation: (x + width) <= passWidth and (y + height) <= passHeight.
+            if (scissor.x + width > passWidth)
+            {
+                width = passWidth - scissor.x;
+            }
+
+            if (scissor.y + height > passHeight)
+            {
+                height = passHeight - scissor.y;
+            }
+
+            return new MTLScissorRect
+            {
+                x = scissor.x,
+                y = scissor.y,
+                width = width,
+                height = height
+            };
+        }
+
         private unsafe void SetScissors(MTLRenderCommandEncoder renderCommandEncoder)
         {
             bool isTriangles = (_currentState.Topology == PrimitiveTopology.Triangles) ||
@@ -1025,11 +1112,23 @@ namespace Ryujinx.Graphics.Metal
             }
             else
             {
-                if (_currentState.Scissors.Length > 0)
+                int count = _currentState.Scissors.Length;
+                if (count > 0)
                 {
-                    fixed (MTLScissorRect* pMtlScissors = _currentState.Scissors)
+                    GetRenderPassSize(out ulong passWidth, out ulong passHeight);
+
+                    // Stackalloc avoids a heap alloc on the hot draw path while still
+                    // leaving the stored guest scissors unclamped for later rebinds
+                    // against a different render-target size.
+                    Span<MTLScissorRect> clamped = stackalloc MTLScissorRect[count];
+                    for (int i = 0; i < count; i++)
                     {
-                        ObjCNative.SetScissorRects(renderCommandEncoder.NativePtr, new Selector("setScissorRects:count:").SelPtr, (IntPtr)pMtlScissors, (ulong)_currentState.Scissors.Length);
+                        clamped[i] = ClampScissorToRenderPass(_currentState.Scissors[i], passWidth, passHeight);
+                    }
+
+                    fixed (MTLScissorRect* pMtlScissors = clamped)
+                    {
+                        ObjCNative.SetScissorRects(renderCommandEncoder.NativePtr, new Selector("setScissorRects:count:").SelPtr, (IntPtr)pMtlScissors, (ulong)count);
                     }
                 }
             }
@@ -1081,12 +1180,25 @@ namespace Ryujinx.Graphics.Metal
 
                     if (layout.Stride == 0)
                     {
-                        layout.Stride = 1;
+                        // Constant (per-draw) attribute fetch. Metal still requires a
+                        // valid layout stride: Intel GPUs demand a multiple of 4 bytes
+                        // (Metal Feature Set Tables — min buffer-layout stride alignment),
+                        // and the stride must cover the largest attribute that reads this
+                        // buffer. ZeroBufferSize (16) matches the largest scalar vertex
+                        // format we support (RGBA32F) and is 4-byte aligned. StepFunction
+                        // Constant means only one element is read, so a larger stride
+                        // does not change fetch semantics the way a per-vertex stride would.
+                        layout.Stride = (uint)ZeroBufferSize;
                         layout.StepFunction = MTLVertexStepFunction.Constant;
                         layout.StepRate = 0;
                     }
                     else
                     {
+                        // Guest strides that are not a multiple of 4 are re-packed into an
+                        // aligned buffer at bind time (VertexBufferState.GetVertexBuffer).
+                        // The descriptor must report the post-conversion stride.
+                        layout.Stride = (uint)bufferDescriptors[i].MetalStride;
+
                         if (bufferDescriptors[i].Divisor > 0)
                         {
                             layout.StepFunction = MTLVertexStepFunction.PerInstance;
@@ -1107,10 +1219,11 @@ namespace Ryujinx.Graphics.Metal
 
             ref VertexInputLayoutUid zeroBufLayout = ref pipeline.Internal.VertexBindings[(int)Constants.ZeroBufferIndex];
 
-            // Zero buffer
+            // Zero buffer: provides zeros for disabled/IsZero attributes. Same constant
+            // stride rules as above — never use stride 1 on Intel Metal.
             if ((indexMask & (1u << (int)Constants.ZeroBufferIndex)) != 0)
             {
-                zeroBufLayout.Stride = 1;
+                zeroBufLayout.Stride = (uint)ZeroBufferSize;
                 zeroBufLayout.StepFunction = MTLVertexStepFunction.Constant;
                 zeroBufLayout.StepRate = 0;
             }
@@ -1328,49 +1441,54 @@ namespace Ryujinx.Graphics.Metal
 
                                 ref TextureRef tex = ref _currentState.TextureRefs[index];
                                 IntPtr nativePtr = AddressForTexture(ref tex);
-                                if (nativePtr == IntPtr.Zero) continue;
+                                MslIndex vIdx = default;
+                                MslIndex fIdx = default;
+                                bool inVertex = (segment.Stages & ResourceStages.Vertex) != 0 &&
+                                    program.BindingMap.Vertex.TryGetValue(((int)setIndex, index), out vIdx);
+                                bool inFragment = (segment.Stages & ResourceStages.Fragment) != 0 &&
+                                    program.BindingMap.Fragment.TryGetValue(((int)setIndex, index), out fIdx);
 
-                                MTLTexture mtlTexture = new MTLTexture(nativePtr);
+                                // Metal requires every sampler/texture the shader declares to be
+                                // bound. Null guest bindings get the 1x1 dummy (same as compute).
+                                MTLTexture mtlTexture = nativePtr != IntPtr.Zero
+                                    ? new MTLTexture(nativePtr)
+                                    : _pipeline.DummyTexture;
                                 MTLRenderStages renderStages = 0;
 
-                                if ((segment.Stages & ResourceStages.Vertex) != 0)
+                                if (inVertex)
                                 {
-                                    if (program.BindingMap.Vertex.TryGetValue(((int)setIndex, index), out MslIndex mIdx))
-                                    {
-                                        bindings.VertexTextures.Add(new TextureResource(mtlTexture, mIdx.Texture));
-                                    }
+                                    bindings.VertexTextures.Add(new TextureResource(mtlTexture, vIdx.Texture));
                                     renderStages |= MTLRenderStages.RenderStageVertex;
                                 }
 
-                                if ((segment.Stages & ResourceStages.Fragment) != 0)
+                                if (inFragment)
                                 {
-                                    if (program.BindingMap.Fragment.TryGetValue(((int)setIndex, index), out MslIndex mIdx))
-                                    {
-                                        bindings.FragmentTextures.Add(new TextureResource(mtlTexture, mIdx.Texture));
-                                    }
+                                    bindings.FragmentTextures.Add(new TextureResource(mtlTexture, fIdx.Texture));
                                     renderStages |= MTLRenderStages.RenderStageFragment;
                                 }
 
-                                AddResource(nativePtr, MTLResourceUsage.Read, renderStages, in bindings);
-
-                                if (tex.Sampler != null)
+                                if (nativePtr != IntPtr.Zero)
                                 {
-                                    MTLSamplerState samplerState = tex.Sampler.Get(_pipeline.Cbs).Value;
+                                    AddResource(nativePtr, MTLResourceUsage.Read, renderStages, in bindings);
+                                }
 
-                                    if ((segment.Stages & ResourceStages.Vertex) != 0)
+                                // Combined image-samplers always need a sampler state. Texture-only
+                                // (texelFetch) bindings leave Sampler unassigned in the MSL map.
+                                bool needsSampler = segment.Type == ResourceType.TextureAndSampler;
+                                if (needsSampler && (inVertex || inFragment))
+                                {
+                                    MTLSamplerState samplerState = tex.Sampler != null
+                                        ? tex.Sampler.Get(_pipeline.Cbs).Value
+                                        : _pipeline.DummySampler;
+
+                                    if (inVertex)
                                     {
-                                        if (program.BindingMap.Vertex.TryGetValue(((int)setIndex, index), out MslIndex mIdx))
-                                        {
-                                            bindings.VertexSamplers.Add(new SamplerResource(samplerState, mIdx.Sampler));
-                                        }
+                                        bindings.VertexSamplers.Add(new SamplerResource(samplerState, vIdx.Sampler));
                                     }
 
-                                    if ((segment.Stages & ResourceStages.Fragment) != 0)
+                                    if (inFragment)
                                     {
-                                        if (program.BindingMap.Fragment.TryGetValue(((int)setIndex, index), out MslIndex mIdx))
-                                        {
-                                            bindings.FragmentSamplers.Add(new SamplerResource(samplerState, mIdx.Sampler));
-                                        }
+                                        bindings.FragmentSamplers.Add(new SamplerResource(samplerState, fIdx.Sampler));
                                     }
                                 }
                             }
@@ -1382,63 +1500,57 @@ namespace Ryujinx.Graphics.Metal
                             if (segment.Type != ResourceType.BufferTexture)
                             {
                                 TextureRef[] textures = textureArray.GetTextureRefs();
-                                Auto<DisposableSampler>[] samplers = new Auto<DisposableSampler>[textures.Length];
+
+                                MslIndex vIdx = default;
+                                MslIndex fIdx = default;
+                                bool inVertex = (segment.Stages & ResourceStages.Vertex) != 0 &&
+                                    program.BindingMap.Vertex.TryGetValue(((int)setIndex, segment.Binding), out vIdx);
+                                bool inFragment = (segment.Stages & ResourceStages.Fragment) != 0 &&
+                                    program.BindingMap.Fragment.TryGetValue(((int)setIndex, segment.Binding), out fIdx);
 
                                 for (int i = 0; i < textures.Length; i++)
                                 {
                                     TextureRef tex = textures[i];
                                     IntPtr nativePtr = AddressForTexture(ref tex);
 
-                                    samplers[i] = tex.Sampler;
-
+                                    MTLTexture mtlTexture = nativePtr != IntPtr.Zero
+                                        ? new MTLTexture(nativePtr)
+                                        : _pipeline.DummyTexture;
                                     MTLRenderStages renderStages = 0;
+
+                                    if (inVertex)
+                                    {
+                                        bindings.VertexTextures.Add(new TextureResource(mtlTexture, vIdx.Texture + (ulong)i));
+                                        renderStages |= MTLRenderStages.RenderStageVertex;
+                                    }
+
+                                    if (inFragment)
+                                    {
+                                        bindings.FragmentTextures.Add(new TextureResource(mtlTexture, fIdx.Texture + (ulong)i));
+                                        renderStages |= MTLRenderStages.RenderStageFragment;
+                                    }
 
                                     if (nativePtr != IntPtr.Zero)
                                     {
-                                        MTLTexture mtlTexture = new MTLTexture(nativePtr);
-
-                                        if ((segment.Stages & ResourceStages.Vertex) != 0)
-                                        {
-                                            if (program.BindingMap.Vertex.TryGetValue(((int)setIndex, segment.Binding), out MslIndex mIdx))
-                                            {
-                                                bindings.VertexTextures.Add(new TextureResource(mtlTexture, mIdx.Texture + (ulong)i));
-                                            }
-                                            renderStages |= MTLRenderStages.RenderStageVertex;
-                                        }
-
-                                        if ((segment.Stages & ResourceStages.Fragment) != 0)
-                                        {
-                                            if (program.BindingMap.Fragment.TryGetValue(((int)setIndex, segment.Binding), out MslIndex mIdx))
-                                            {
-                                                bindings.FragmentTextures.Add(new TextureResource(mtlTexture, mIdx.Texture + (ulong)i));
-                                            }
-                                            renderStages |= MTLRenderStages.RenderStageFragment;
-                                        }
-
                                         AddResource(nativePtr, MTLResourceUsage.Read, renderStages, in bindings);
                                     }
-                                }
 
-                                foreach (Auto<DisposableSampler> sampler in samplers)
-                                {
-                                    if (sampler != null)
+                                    // Per-element sampler indices — previously all array elements
+                                    // were incorrectly written to mIdx.Sampler (base only).
+                                    if (segment.Type == ResourceType.TextureAndSampler && (inVertex || inFragment))
                                     {
-                                        MTLSamplerState samplerState = sampler.Get(_pipeline.Cbs).Value;
+                                        MTLSamplerState samplerState = tex.Sampler != null
+                                            ? tex.Sampler.Get(_pipeline.Cbs).Value
+                                            : _pipeline.DummySampler;
 
-                                        if ((segment.Stages & ResourceStages.Vertex) != 0)
+                                        if (inVertex)
                                         {
-                                            if (program.BindingMap.Vertex.TryGetValue(((int)setIndex, segment.Binding), out MslIndex mIdx))
-                                            {
-                                                bindings.VertexSamplers.Add(new SamplerResource(samplerState, mIdx.Sampler));
-                                            }
+                                            bindings.VertexSamplers.Add(new SamplerResource(samplerState, vIdx.Sampler + (ulong)i));
                                         }
 
-                                        if ((segment.Stages & ResourceStages.Fragment) != 0)
+                                        if (inFragment)
                                         {
-                                            if (program.BindingMap.Fragment.TryGetValue(((int)setIndex, segment.Binding), out MslIndex mIdx))
-                                            {
-                                                bindings.FragmentSamplers.Add(new SamplerResource(samplerState, mIdx.Sampler));
-                                            }
+                                            bindings.FragmentSamplers.Add(new SamplerResource(samplerState, fIdx.Sampler + (ulong)i));
                                         }
                                     }
                                 }
@@ -1447,34 +1559,39 @@ namespace Ryujinx.Graphics.Metal
                             {
                                 TextureBuffer[] bufferTextures = textureArray.GetBufferTextureRefs();
 
+                                MslIndex vIdx = default;
+                                MslIndex fIdx = default;
+                                bool inVertex = (segment.Stages & ResourceStages.Vertex) != 0 &&
+                                    program.BindingMap.Vertex.TryGetValue(((int)setIndex, segment.Binding), out vIdx);
+                                bool inFragment = (segment.Stages & ResourceStages.Fragment) != 0 &&
+                                    program.BindingMap.Fragment.TryGetValue(((int)setIndex, segment.Binding), out fIdx);
+
                                 for (int i = 0; i < bufferTextures.Length; i++)
                                 {
                                     TextureBuffer bufferTexture = bufferTextures[i];
                                     IntPtr nativePtr = AddressForTextureBuffer(ref bufferTexture);
-                                    if (nativePtr == IntPtr.Zero) continue;
 
-                                    MTLTexture mtlTexture = new MTLTexture(nativePtr);
+                                    MTLTexture mtlTexture = nativePtr != IntPtr.Zero
+                                        ? new MTLTexture(nativePtr)
+                                        : _pipeline.DummyTexture;
                                     MTLRenderStages renderStages = 0;
 
-                                    if ((segment.Stages & ResourceStages.Vertex) != 0)
+                                    if (inVertex)
                                     {
-                                        if (program.BindingMap.Vertex.TryGetValue(((int)setIndex, segment.Binding), out MslIndex mIdx))
-                                        {
-                                            bindings.VertexTextures.Add(new TextureResource(mtlTexture, mIdx.Texture + (ulong)i));
-                                        }
+                                        bindings.VertexTextures.Add(new TextureResource(mtlTexture, vIdx.Texture + (ulong)i));
                                         renderStages |= MTLRenderStages.RenderStageVertex;
                                     }
 
-                                    if ((segment.Stages & ResourceStages.Fragment) != 0)
+                                    if (inFragment)
                                     {
-                                        if (program.BindingMap.Fragment.TryGetValue(((int)setIndex, segment.Binding), out MslIndex mIdx))
-                                        {
-                                            bindings.FragmentTextures.Add(new TextureResource(mtlTexture, mIdx.Texture + (ulong)i));
-                                        }
+                                        bindings.FragmentTextures.Add(new TextureResource(mtlTexture, fIdx.Texture + (ulong)i));
                                         renderStages |= MTLRenderStages.RenderStageFragment;
                                     }
 
-                                    AddResource(nativePtr, MTLResourceUsage.Read, renderStages, in bindings);
+                                    if (nativePtr != IntPtr.Zero)
+                                    {
+                                        AddResource(nativePtr, MTLResourceUsage.Read, renderStages, in bindings);
+                                    }
                                 }
                             }
                         }
@@ -1665,16 +1782,21 @@ namespace Ryujinx.Graphics.Metal
                                     }
                                     AddResource(nativePtr, MTLResourceUsage.Read, in bindings);
 
-                                    if (tex.Sampler != null && inMap)
+                                    if (inMap && segment.Type == ResourceType.TextureAndSampler)
                                     {
-                                        MTLSamplerState samplerState = tex.Sampler.Get(_pipeline.Cbs).Value;
+                                        MTLSamplerState samplerState = tex.Sampler != null
+                                            ? tex.Sampler.Get(_pipeline.Cbs).Value
+                                            : _pipeline.DummySampler;
                                         bindings.Samplers.Add(new SamplerResource(samplerState, mIdx.Sampler));
                                     }
                                 }
                                 else if (inMap)
                                 {
                                     bindings.Textures.Add(new TextureResource(_pipeline.DummyTexture, mIdx.Texture));
-                                    bindings.Samplers.Add(new SamplerResource(_pipeline.DummySampler, mIdx.Sampler));
+                                    if (segment.Type == ResourceType.TextureAndSampler)
+                                    {
+                                        bindings.Samplers.Add(new SamplerResource(_pipeline.DummySampler, mIdx.Sampler));
+                                    }
                                 }
                             }
                         }
@@ -1713,17 +1835,13 @@ namespace Ryujinx.Graphics.Metal
 
                                 if (inMap)
                                 {
-                                    foreach (Auto<DisposableSampler> sampler in samplers)
+                                    // Bind each array element to mIdx.Sampler + i (not all to base).
+                                    for (int i = 0; i < samplers.Length; i++)
                                     {
-                                        if (sampler != null)
-                                        {
-                                            MTLSamplerState samplerState = sampler.Get(_pipeline.Cbs).Value;
-                                            bindings.Samplers.Add(new SamplerResource(samplerState, mIdx.Sampler));
-                                        }
-                                        else
-                                        {
-                                            bindings.Samplers.Add(new SamplerResource(_pipeline.DummySampler, mIdx.Sampler));
-                                        }
+                                        MTLSamplerState samplerState = samplers[i] != null
+                                            ? samplers[i].Get(_pipeline.Cbs).Value
+                                            : _pipeline.DummySampler;
+                                        bindings.Samplers.Add(new SamplerResource(samplerState, mIdx.Sampler + (ulong)i));
                                     }
                                 }
                             }
