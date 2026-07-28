@@ -8,6 +8,9 @@ namespace Ryujinx.Graphics.Metal
     [SupportedOSPlatform("macos")]
     readonly internal struct VertexBufferState
     {
+        // Metal Feature Set Tables: min buffer-layout stride alignment is 4 B on Intel.
+        public const int MetalVertexStrideAlignment = 4;
+
         public static VertexBufferState Null => new(BufferHandle.Null, 0, 0, 0);
 
         private readonly BufferHandle _handle;
@@ -27,29 +30,67 @@ namespace Ryujinx.Graphics.Metal
             Divisor = divisor;
         }
 
+        /// <summary>
+        /// Stride to use in the Metal vertex descriptor after any required re-packing.
+        /// </summary>
+        public int MetalStride
+        {
+            get
+            {
+                if (Stride <= 0)
+                {
+                    return Stride;
+                }
+
+                if ((Stride % MetalVertexStrideAlignment) != 0)
+                {
+                    return (Stride + (MetalVertexStrideAlignment - 1)) & -MetalVertexStrideAlignment;
+                }
+
+                return Stride;
+            }
+        }
+
+        public bool NeedsRestride => Stride > 0 && (Stride % MetalVertexStrideAlignment) != 0;
+
         public (MTLBuffer, int) GetVertexBuffer(BufferManager bufferManager, CommandBufferScoped cbs)
         {
             Auto<DisposableBuffer> autoBuffer = null;
+            int offset = _offset;
 
             if (_handle != BufferHandle.Null)
             {
-                // TODO: Handle restride if necessary
-
-                autoBuffer = bufferManager.GetBuffer(_handle, false, out int size);
-
-                // The original stride must be reapplied in case it was rewritten.
-                // TODO: Handle restride if necessary
-
-                if (_offset >= size)
+                if (NeedsRestride)
                 {
-                    autoBuffer = null;
+                    // Re-pack into an aligned-stride temporary (offset becomes 0).
+                    autoBuffer = bufferManager.GetAlignedVertexBuffer(
+                        cbs,
+                        _handle,
+                        _offset,
+                        _size,
+                        Stride,
+                        MetalVertexStrideAlignment);
+
+                    offset = 0;
+                }
+                else
+                {
+                    autoBuffer = bufferManager.GetBuffer(_handle, false, out int size);
+
+                    if (_offset >= size)
+                    {
+                        autoBuffer = null;
+                    }
                 }
             }
 
             if (autoBuffer != null)
             {
-                int offset = _offset;
-                MTLBuffer buffer = autoBuffer.Get(cbs, offset, _size).Value;
+                int bindSize = NeedsRestride
+                    ? (_size / Stride) * MetalStride
+                    : _size;
+
+                MTLBuffer buffer = autoBuffer.Get(cbs, offset, Math.Max(bindSize, 1)).Value;
 
                 return (buffer, offset);
             }
