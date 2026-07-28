@@ -7,9 +7,10 @@ struct StrideArguments {
     int dstStartOffset;
 };
 
-kernel void kernelMain(constant StrideArguments &stride_args [[buffer(CONSTANT_BUFFERS_INDEX)]],
-                       device uint *in_data [[buffer(STORAGE_BUFFERS_INDEX)]],
-                       device uint *out_data [[buffer(STORAGE_BUFFERS_INDEX + 1)]],
+// Compute helper buffer indices match MslBindingMap (cBuf starts at 0).
+kernel void kernelMain(constant StrideArguments &stride_args [[buffer(0)]],
+                       device uint *in_data [[buffer(1)]],
+                       device uint *out_data [[buffer(2)]],
                        uint3 thread_position_in_grid [[thread_position_in_grid]],
                        uint3 threads_per_threadgroup [[threads_per_threadgroup]],
                        uint3 threadgroups_per_grid [[threadgroups_per_grid]])

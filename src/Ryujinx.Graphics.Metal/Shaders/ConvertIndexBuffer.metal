@@ -14,9 +14,11 @@ struct IndexBufferPattern {
     int totalPrimitives;
 };
 
-kernel void kernelMain(device uint8_t *in_data [[buffer(CONSTANT_BUFFERS_INDEX)]],
-                       device uint8_t *out_data [[buffer(STORAGE_BUFFERS_INDEX)]],
-                       constant IndexBufferPattern &ibp [[buffer(STORAGE_BUFFERS_INDEX + 1)]],
+// Compute helper buffer indices match MslBindingMap (cBuf starts at 0):
+// storage bindings 1,2,3 → Metal buffers 0,1,2.
+kernel void kernelMain(device uint8_t *in_data [[buffer(0)]],
+                       device uint8_t *out_data [[buffer(1)]],
+                       constant IndexBufferPattern &ibp [[buffer(2)]],
                        uint3 thread_position_in_grid [[thread_position_in_grid]])
 {
     int primitiveIndex = int(thread_position_in_grid.x);

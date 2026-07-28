@@ -18,7 +18,12 @@ namespace Ryujinx.Graphics.Metal
         // TODO: Check this value
         public const int MaxVertexAttributes = 31;
 
-        public const int MinResourceAlignment = 16;
+        // Metal requires offsets into buffers declared in the MSL `constant` address
+        // space (uniform buffers) to be multiples of 32 bytes. Using 16 (device-space
+        // minimum) fails validation, e.g.:
+        // "offset into the buffer clear_color ... must be a multiple of 32 but was set to 16".
+        // Staging reservations for helper-shader uniforms use this value.
+        public const int MinResourceAlignment = 32;
 
         // Must match constants set in shader generation
         public const uint ZeroBufferIndex = MaxVertexBuffers;

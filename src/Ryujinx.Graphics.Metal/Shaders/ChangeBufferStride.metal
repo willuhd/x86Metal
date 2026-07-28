@@ -6,9 +6,12 @@ struct StrideArguments {
     int4 data;
 };
 
-kernel void kernelMain(constant StrideArguments &stride_args [[buffer(CONSTANT_BUFFERS_INDEX)]],
-                       device uint8_t *in_data [[buffer(STORAGE_BUFFERS_INDEX)]],
-                       device uint8_t *out_data [[buffer(STORAGE_BUFFERS_INDEX + 1)]],
+// Compute helpers use MslBindingMap with cBuf starting at 0 (not BaseSetIndex).
+// Indices must match MslBindingMap.Build for the helper ResourceLayout:
+//   UBO binding 0 → Metal buffer 0, storage 1 → 1, storage 2 → 2.
+kernel void kernelMain(constant StrideArguments &stride_args [[buffer(0)]],
+                       device uint8_t *in_data [[buffer(1)]],
+                       device uint8_t *out_data [[buffer(2)]],
                        uint3 thread_position_in_grid [[thread_position_in_grid]],
                        uint3 threads_per_threadgroup [[threads_per_threadgroup]],
                        uint3 threadgroups_per_grid [[threadgroups_per_grid]])
