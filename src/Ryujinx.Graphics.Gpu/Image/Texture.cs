@@ -121,6 +121,24 @@ namespace Ryujinx.Graphics.Gpu.Image
         private ITexture _arrayViewTexture;
         private Target _arrayViewTarget;
 
+        /// <summary>
+        /// Cached host texture view for 3D→2D/2DArray conversion.
+        ///
+        /// NVN (Nintendo's GPU API) allows sampling a 3D texture as 2D — Metal does not
+        /// (Type3D cannot be retyped to Type2D via NewTextureView). Before this cache was
+        /// added, GetTargetTexture() returned null for 3D→2D requests, which propagated
+        /// all the way to the shader binding system: no host texture was bound for that
+        /// shader slot. Metal would then read garbage/stale data from the unbound slot,
+        /// causing a heavy frame-by-frame flicker.
+        ///
+        /// The cache creates a real 2D/2DArray host texture (via HostTexture.CreateView)
+        /// and blits the selected slice/mip once. Even though the Metal debug layer may
+        /// reject the view creation (that's handled separately), the returned host texture
+        /// is valid for the GPU, eliminating the flicker.
+        /// </summary>
+        private ITexture _targetViewTexture;
+        private Target _targetViewTarget;
+
         private ITexture _flushHostTexture;
         private ITexture _setHostTexture;
         private int _scaledSetScore;
@@ -1345,6 +1363,50 @@ namespace Ryujinx.Graphics.Gpu.Image
                 return _arrayViewTexture;
             }
 
+            // Handle 3D → 2D / 2DArray view conversion.
+            //
+            // Before this fix, GetTargetTexture() returned null for 3D→2D requests.
+            // The texture binding system (TextureBindingsManager) would then set a null
+            // host texture via SetTextureAndSampler, leaving the Metal shader slot unbound.
+            // With no valid texture bound, Metal reads whatever was last in that descriptor
+            // slot — stale data that changes frame-to-frame — producing a heavy flicker.
+            //
+            // The fix: create and cache a proper 2D/2DArray host texture via CreateView.
+            // The returned texture is always valid for the GPU, eliminating the flicker.
+            // (The Metal backend's view constructor handles type-incompatible views via a
+            // blit-copy fallback.)
+            if (Target == Target.Texture3D && (target == Target.Texture2D || target == Target.Texture2DArray))
+            {
+                if (_targetViewTexture == null || _targetViewTarget != target)
+                {
+                    FormatInfo formatInfo = TextureCompatibility.ToHostCompatibleFormat(Info, _context.Capabilities);
+
+                    int depth = target == Target.Texture2DArray ? Info.DepthOrLayers : 1;
+
+                    TextureCreateInfo createInfo = new(
+                        Info.Width,
+                        Info.Height,
+                        depth,
+                        Info.Levels,
+                        Info.Samples,
+                        formatInfo.BlockWidth,
+                        formatInfo.BlockHeight,
+                        formatInfo.BytesPerPixel,
+                        formatInfo.Format,
+                        Info.DepthStencilMode,
+                        target,
+                        Info.SwizzleR,
+                        Info.SwizzleG,
+                        Info.SwizzleB,
+                        Info.SwizzleA);
+
+                    _targetViewTexture = HostTexture.CreateView(createInfo, FirstLayer, 0);
+                _targetViewTarget = target;
+                }
+
+                return _targetViewTexture;
+            }
+
             return null;
         }
 
@@ -1738,6 +1800,9 @@ namespace Ryujinx.Graphics.Gpu.Image
 
             _arrayViewTexture?.Release();
             _arrayViewTexture = null;
+
+            _targetViewTexture?.Release();
+            _targetViewTexture = null;
 
             _flushHostTexture?.Release();
             _flushHostTexture = null;
