@@ -318,6 +318,44 @@ namespace Ryujinx.Graphics.Metal
             return holder.GetBuffer();
         }
 
+        /// <summary>
+        /// Metal Feature Set Tables: Intel GPUs require vertex buffer layout strides to be a
+        /// multiple of 4 bytes (Apple Silicon allows 1). When the guest uses a non-aligned
+        /// stride (e.g. 2), re-pack vertices into a padded buffer via ChangeStride — same
+        /// approach as the Vulkan portability subset path.
+        /// </summary>
+        public Auto<DisposableBuffer> GetAlignedVertexBuffer(CommandBufferScoped cbs, int offset, int size, int stride, int alignment)
+        {
+            if (!BoundToRange(offset, ref size))
+            {
+                return null;
+            }
+
+            if (stride <= 0 || alignment <= 0 || (stride % alignment) == 0)
+            {
+                return GetBuffer(false);
+            }
+
+            AlignedVertexBufferCacheKey key = new(_renderer, stride, alignment);
+
+            if (!_cachedConvertedBuffers.TryGetValue(offset, size, key, out BufferHolder holder))
+            {
+                int alignedStride = (stride + (alignment - 1)) & -alignment;
+                int vertexCount = size / stride;
+                int dstSize = vertexCount * alignedStride;
+
+                holder = _renderer.BufferManager.Create(Math.Max(dstSize, alignedStride));
+
+                _renderer.HelperShader.ChangeStride(cbs, this, holder, offset, size, stride, alignedStride);
+
+                key.SetBuffer(holder.GetBuffer());
+
+                _cachedConvertedBuffers.Add(offset, size, key, holder);
+            }
+
+            return holder.GetBuffer();
+        }
+
         public Auto<DisposableBuffer> GetBufferTopologyConversion(CommandBufferScoped cbs, int offset, int size, IndexBufferPattern pattern, int indexSize)
         {
             if (!BoundToRange(offset, ref size))
