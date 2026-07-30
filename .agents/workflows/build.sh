@@ -19,8 +19,8 @@ dotnet publish "$ROOT/src/Ryujinx" \
     -o "$PUBLISH" \
     --self-contained true \
     -p:DebugType=embedded \
-    -p:Version=1.0.0-dev \
-    -p:SourceRevisionId=local
+    -p:Version=0.1-willuhd \
+    -p:SourceRevisionId=x86Metal
 
 echo "\n\n3. Removing aarch64-only JIT dylib..."
 rm -rf "$PUBLISH/libarmeilleure-jitsupport.dylib"
