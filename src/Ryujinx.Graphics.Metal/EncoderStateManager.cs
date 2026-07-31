@@ -37,6 +37,9 @@ namespace Ryujinx.Graphics.Metal
 
         // RGBA32F is the biggest format
         private const int ZeroBufferSize = 4 * 4;
+        // Zeroed dummy for null uniform/storage buffer bindings. 64KB covers any
+        // declared guest buffer size (same size as the Vulkan backend's dummy).
+        private const int ZeroBufferDummySize = 0x10000;
         private readonly BufferHandle _zeroBuffer;
 
         public unsafe EncoderStateManager(MTLDevice device, BufferManager bufferManager, Pipeline pipeline)
@@ -51,10 +54,10 @@ namespace Ryujinx.Graphics.Metal
             _defaultState = _depthStencilCache.GetOrCreate(_currentState.DepthStencilUid);
 
             // Zero buffer
-            byte[] zeros = new byte[ZeroBufferSize];
+            byte[] zeros = new byte[ZeroBufferDummySize];
             fixed (byte* ptr = zeros)
             {
-                _zeroBuffer = _bufferManager.Create((IntPtr)ptr, ZeroBufferSize);
+                _zeroBuffer = _bufferManager.Create((IntPtr)ptr, ZeroBufferDummySize);
             }
         }
 
@@ -1281,6 +1284,61 @@ namespace Ryujinx.Graphics.Metal
             bindings.VertexBuffers.Add(new BufferResource(zeroMtlBuffer, 0, Constants.ZeroBufferIndex));
         }
 
+        // FIX: Crash "missing buffer binding at index 20 for vp_c4[0]" (fatal MTLReportFailure
+        // assert on draw, MiiEdit). Guests legally draw with shaders reading uniform/storage
+        // buffers they never bound — on Maxwell/GL/Vulkan the read just gets stale memory.
+        // Metal requires every buffer a shader reads to be bound to something, so bind the
+        // zeroed dummy (sized like the Vulkan backend's 64KB dummy) at the mapped MSL index
+        // when the guest binding is null instead of leaving the slot unbound.
+        private readonly MTLBuffer GetZeroBuffer()
+        {
+            Auto<DisposableBuffer> autoZeroBuffer = _zeroBuffer == BufferHandle.Null
+                ? null
+                : _bufferManager.GetBuffer(_zeroBuffer, false);
+
+            if (autoZeroBuffer == null)
+            {
+                return default;
+            }
+
+            return autoZeroBuffer.Get(_pipeline.Cbs).Value;
+        }
+
+        private readonly void BindZeroBuffer(RenderEncoderBindings bindings, Program program, ResourceStages stages, uint setIndex, int binding)
+        {
+            MTLBuffer zeroMtlBuffer = GetZeroBuffer();
+            if (zeroMtlBuffer.NativePtr == IntPtr.Zero)
+            {
+                return;
+            }
+
+            if ((stages & ResourceStages.Vertex) != 0 &&
+                program.BindingMap.Vertex.TryGetValue(((int)setIndex, binding), out MslIndex vIdx) && vIdx.Buffer != 0)
+            {
+                bindings.VertexBuffers.Add(new BufferResource(zeroMtlBuffer, 0, vIdx.Buffer));
+            }
+
+            if ((stages & ResourceStages.Fragment) != 0 &&
+                program.BindingMap.Fragment.TryGetValue(((int)setIndex, binding), out MslIndex fIdx) && fIdx.Buffer != 0)
+            {
+                bindings.FragmentBuffers.Add(new BufferResource(zeroMtlBuffer, 0, fIdx.Buffer));
+            }
+        }
+
+        private readonly void BindZeroBuffer(ComputeEncoderBindings bindings, Program program, uint setIndex, int binding)
+        {
+            MTLBuffer zeroMtlBuffer = GetZeroBuffer();
+            if (zeroMtlBuffer.NativePtr == IntPtr.Zero)
+            {
+                return;
+            }
+
+            if (program.BindingMap.Compute.TryGetValue(((int)setIndex, binding), out MslIndex mIdx))
+            {
+                bindings.Buffers.Add(new BufferResource(zeroMtlBuffer, 0, mIdx.Buffer));
+            }
+        }
+
         private readonly (IntPtr nativePtr, int offset) AddressForBuffer(ref BufferRef buffer)
         {
             BufferRange? range = buffer.Range;
@@ -1392,7 +1450,11 @@ namespace Ryujinx.Graphics.Metal
 
                             ref BufferRef buf = ref _currentState.UniformBufferRefs[index];
                             (IntPtr nativePtr, int offset) = AddressForBuffer(ref buf);
-                            if (nativePtr == IntPtr.Zero) continue;
+                            if (nativePtr == IntPtr.Zero)
+                            {
+                                BindZeroBuffer(bindings, program, segment.Stages, setIndex, index);
+                                continue;
+                            }
 
                             MTLBuffer mtlBuffer = new MTLBuffer(nativePtr);
                             MTLRenderStages renderStages = 0;
@@ -1425,7 +1487,11 @@ namespace Ryujinx.Graphics.Metal
 
                             ref BufferRef buf = ref _currentState.StorageBufferRefs[index];
                             (IntPtr nativePtr, int offset) = AddressForBuffer(ref buf);
-                            if (nativePtr == IntPtr.Zero) continue;
+                            if (nativePtr == IntPtr.Zero)
+                            {
+                                BindZeroBuffer(bindings, program, segment.Stages, setIndex, index);
+                                continue;
+                            }
 
                             MTLBuffer mtlBuffer = new MTLBuffer(nativePtr);
                             MTLRenderStages renderStages = 0;
@@ -1755,7 +1821,11 @@ namespace Ryujinx.Graphics.Metal
 
                             ref BufferRef buf = ref _currentState.UniformBufferRefs[index];
                             (IntPtr nativePtr, int offset) = AddressForBuffer(ref buf);
-                            if (nativePtr == IntPtr.Zero) continue;
+                            if (nativePtr == IntPtr.Zero)
+                            {
+                                BindZeroBuffer(bindings, program, setIndex, index);
+                                continue;
+                            }
 
                             MTLBuffer mtlBuffer = new MTLBuffer(nativePtr);
                             if (program.BindingMap.Compute.TryGetValue(((int)setIndex, index), out MslIndex mIdx))
@@ -1772,7 +1842,11 @@ namespace Ryujinx.Graphics.Metal
 
                             ref BufferRef buf = ref _currentState.StorageBufferRefs[index];
                             (IntPtr nativePtr, int offset) = AddressForBuffer(ref buf);
-                            if (nativePtr == IntPtr.Zero) continue;
+                            if (nativePtr == IntPtr.Zero)
+                            {
+                                BindZeroBuffer(bindings, program, setIndex, index);
+                                continue;
+                            }
 
                             MTLBuffer mtlBuffer = new MTLBuffer(nativePtr);
                             if (program.BindingMap.Compute.TryGetValue(((int)setIndex, index), out MslIndex mIdx))
