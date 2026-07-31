@@ -22,6 +22,11 @@ namespace Ryujinx.Graphics.Metal
         {
             MTLPixelFormat pixelFormat = FormatTable.GetFormat(Info.Format);
 
+            // FIX: Crash "resourceOptions (0x10) must match backing buffer resource options (0x0)"
+            // from newTextureWithDescriptor:offset:bytesPerRow: (MTLDebugBuffer assert, MiiEdit).
+            // A fresh MTLTextureDescriptor defaults to StorageMode.Managed (0x10) on macOS, but
+            // BufferManager always allocates buffers Shared (0x0). The texel-buffer view must
+            // match the backing buffer's storage mode, so pin it to Shared explicitly.
             _descriptor = new MTLTextureDescriptor
             {
                 PixelFormat = pixelFormat,
@@ -29,6 +34,7 @@ namespace Ryujinx.Graphics.Metal
                 TextureType = MTLTextureType.TextureBuffer,
                 Width = (ulong)Info.Width,
                 Height = 1,
+                StorageMode = MTLStorageMode.Shared,
             };
 
             MtlFormat = pixelFormat;
