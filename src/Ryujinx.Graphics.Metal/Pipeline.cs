@@ -382,7 +382,16 @@ namespace Ryujinx.Graphics.Metal
                     }
                 case EncoderType.Compute:
                     {
-                        MTLBarrierScope scope = MTLBarrierScope.Buffers | MTLBarrierScope.Textures | MTLBarrierScope.RenderTargets;
+                        // FIX: Metal debug validation aborts with "scope (0x7) has
+                        // an invalid value for compute" on
+                        // memoryBarrierWithScope: - MTLBarrierScope.RenderTargets
+                        // (0x4) is only valid on render encoders (it covers
+                        // render-pass attachments, which a compute pass lacks).
+                        // The scope was copied verbatim from metal-isaac's
+                        // Barrier(), which used the render scope for compute too.
+                        // Render targets do not exist in a compute pass, so no
+                        // semantics are lost by dropping the bit.
+                        MTLBarrierScope scope = MTLBarrierScope.Buffers | MTLBarrierScope.Textures;
                         Encoders.ComputeEncoder.MemoryBarrier(scope);
                         break;
                     }
