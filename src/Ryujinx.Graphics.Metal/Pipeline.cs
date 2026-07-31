@@ -38,6 +38,12 @@ namespace Ryujinx.Graphics.Metal
         internal EncoderType CurrentEncoderType => Encoders.CurrentEncoderType;
 
         internal MTLTexture DummyTexture { get; private set; }
+        internal MTLTexture DummyTexture1D { get; private set; }
+        internal MTLTexture DummyTexture3D { get; private set; }
+        internal MTLTexture DummyTextureCube { get; private set; }
+        internal MTLTexture DummyTexture1DArray { get; private set; }
+        internal MTLTexture DummyTexture2DArray { get; private set; }
+        internal MTLTexture DummyTextureCubeArray { get; private set; }
         internal MTLSamplerState DummySampler { get; private set; }
 
         public Pipeline(MTLDevice device, MetalRenderer renderer)
@@ -66,6 +72,79 @@ namespace Ryujinx.Graphics.Metal
             };
             DummyTexture = _device.NewTexture(texDesc);
 
+            // FIX: Metal validates bound textures against the shader's declared
+            // MTLTextureType per binding (bindless pool slots can legally hold a
+            // mix of 2D/3D/cube textures while the shader declares texture2d -
+            // GL/Vulkan tolerate this). On mismatch we substitute a 1x1 dummy of
+            // the declared type, like Dolphin's MTLStateTracker which swaps null
+            // slots for a dummy texture. These placeholders cover every sampled
+            // type a shader can declare.
+            using MTLTextureDescriptor texDesc1D = new()
+            {
+                PixelFormat = MTLPixelFormat.RGBA8Unorm,
+                Width = 1,
+                Height = 1,
+                Depth = 1,
+                MipmapLevelCount = 1,
+                Usage = MTLTextureUsage.ShaderRead,
+                TextureType = MTLTextureType.Type1D,
+            };
+            DummyTexture1D = _device.NewTexture(texDesc1D);
+
+            using MTLTextureDescriptor texDesc3D = new()
+            {
+                PixelFormat = MTLPixelFormat.RGBA8Unorm,
+                Width = 1,
+                Height = 1,
+                Depth = 1,
+                MipmapLevelCount = 1,
+                Usage = MTLTextureUsage.ShaderRead,
+                TextureType = MTLTextureType.Type3D,
+            };
+            DummyTexture3D = _device.NewTexture(texDesc3D);
+
+            using MTLTextureDescriptor texDescCube = MTLTextureDescriptor.TextureCubeDescriptor(MTLPixelFormat.RGBA8Unorm, 1, false);
+            DummyTextureCube = _device.NewTexture(texDescCube);
+
+            using MTLTextureDescriptor texDesc1DArray = new()
+            {
+                PixelFormat = MTLPixelFormat.RGBA8Unorm,
+                Width = 1,
+                Height = 1,
+                Depth = 1,
+                MipmapLevelCount = 1,
+                Usage = MTLTextureUsage.ShaderRead,
+                TextureType = MTLTextureType.Type1DArray,
+                ArrayLength = 1,
+            };
+            DummyTexture1DArray = _device.NewTexture(texDesc1DArray);
+
+            using MTLTextureDescriptor texDesc2DArray = new()
+            {
+                PixelFormat = MTLPixelFormat.RGBA8Unorm,
+                Width = 1,
+                Height = 1,
+                Depth = 1,
+                MipmapLevelCount = 1,
+                Usage = MTLTextureUsage.ShaderRead,
+                TextureType = MTLTextureType.Type2DArray,
+                ArrayLength = 1,
+            };
+            DummyTexture2DArray = _device.NewTexture(texDesc2DArray);
+
+            using MTLTextureDescriptor texDescCubeArray = new()
+            {
+                PixelFormat = MTLPixelFormat.RGBA8Unorm,
+                Width = 1,
+                Height = 1,
+                Depth = 1,
+                MipmapLevelCount = 1,
+                Usage = MTLTextureUsage.ShaderRead,
+                TextureType = MTLTextureType.CubeArray,
+                ArrayLength = 6,
+            };
+            DummyTextureCubeArray = _device.NewTexture(texDescCubeArray);
+
             using MTLSamplerDescriptor sampDesc = new()
             {
                 MinFilter = MTLSamplerMinMagFilter.Linear,
@@ -74,6 +153,25 @@ namespace Ryujinx.Graphics.Metal
                 TAddressMode = MTLSamplerAddressMode.ClampToEdge,
             };
             DummySampler = _device.NewSamplerState(sampDesc);
+        }
+
+        // FIX: Returns the 1x1 placeholder whose MTLTextureType matches the
+        // shader declaration for a binding (see CreatePlaceholders). Returns
+        // null when no placeholder exists (TextureBuffer, multisample) - the
+        // caller keeps the original texture for those.
+        internal MTLTexture? DummyForType(MTLTextureType type)
+        {
+            return type switch
+            {
+                MTLTextureType.Type1D => DummyTexture1D,
+                MTLTextureType.Type2D => DummyTexture,
+                MTLTextureType.Type3D => DummyTexture3D,
+                MTLTextureType.Cube => DummyTextureCube,
+                MTLTextureType.Type1DArray => DummyTexture1DArray,
+                MTLTextureType.Type2DArray => DummyTexture2DArray,
+                MTLTextureType.CubeArray => DummyTextureCubeArray,
+                _ => null,
+            };
         }
 
         internal void InitEncoderStateManager(BufferManager bufferManager)
@@ -901,6 +999,12 @@ namespace Ryujinx.Graphics.Metal
         {
             EndCurrentPass();
             DummyTexture.Dispose();
+            DummyTexture1D.Dispose();
+            DummyTexture3D.Dispose();
+            DummyTextureCube.Dispose();
+            DummyTexture1DArray.Dispose();
+            DummyTexture2DArray.Dispose();
+            DummyTextureCubeArray.Dispose();
             DummySampler.Dispose();
             _encoderStateManager.Dispose();
         }

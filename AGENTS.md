@@ -32,6 +32,7 @@ Use these prefix markers in source comments so other agents can quickly understa
 - `// TODO:` — Known incomplete work, optimization opportunity, or future improvement. Include what remains to be done.
 - `// TEMP:` — Temporary/workaround code that should be replaced with a proper solution later. Include what the proper solution should be.
 - `// HACK:` — An ugly but necessary workaround for an external limitation (driver bug, API quirk, etc.). Explain the external limitation. 
+- `// ALT:` — An alternative approach that was considered but **not** taken. Always explain what the alternative was, why it was rejected, and what would need to change to adopt it later.
 - `// OPT:` — Performance optimization with reasoning about why it's faster.
 
 When implementing fixes, always explain **what caused the crash/error** and **why this approach works** in the `// FIX` comment. This helps future agents understand the context without re-debugging from scratch.

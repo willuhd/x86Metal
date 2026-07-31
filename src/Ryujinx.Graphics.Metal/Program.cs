@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Text.RegularExpressions;
 
 namespace Ryujinx.Graphics.Metal
 {
@@ -27,6 +28,19 @@ namespace Ryujinx.Graphics.Metal
         public ComputeSize ComputeLocalSize { get; }
 
         public MslBindingMap BindingMap { get; }
+
+        // FIX: Metal debug validation hard-asserts that every texture bound to a
+        // shader slot has the exact MTLTextureType declared in the MSL, e.g.
+        // "incorrect type of texture (MTLTextureType3D) bound at texture binding
+        // at index 2 (expect MTLTextureType2D) for fp_t_tcb_C[0]". GL/Vulkan
+        // tolerate a texture2d slot receiving a 3D texture (bindless pool slots
+        // legitimately hold mixed types), so Metal-only backends must filter at
+        // bind time. These maps record the declared type per MSL [[texture(N)]]
+        // index (N as assigned by MslBindingMap), parsed from the SPIRV-Cross
+        // MSL output we own.
+        public readonly Dictionary<uint, MTLTextureType> VertexTextureTypes;
+        public readonly Dictionary<uint, MTLTextureType> FragmentTextureTypes;
+        public readonly Dictionary<uint, MTLTextureType> ComputeTextureTypes;
 
         private HashTableSlim<PipelineUid, MTLRenderPipelineState> _graphicsPipelineCache;
         private MTLComputePipelineState? _computePipelineCache;
@@ -59,6 +73,19 @@ namespace Ryujinx.Graphics.Metal
             for (int i = 0; i < _shaders.Length; i++)
             {
                 ShaderSource shader = _shaders[i];
+
+                switch (shader.Stage)
+                {
+                    case ShaderStage.Vertex:
+                        VertexTextureTypes = BuildTextureTypeMap(shader.Code);
+                        break;
+                    case ShaderStage.Fragment:
+                        FragmentTextureTypes = BuildTextureTypeMap(shader.Code);
+                        break;
+                    case ShaderStage.Compute:
+                        ComputeTextureTypes = BuildTextureTypeMap(shader.Code);
+                        break;
+                }
 
                 using MTLCompileOptions compileOptions = new()
                 {
@@ -199,6 +226,63 @@ namespace Ryujinx.Graphics.Metal
         private static int ResourcePointerSize(ResourceType type)
         {
             return (type == ResourceType.TextureAndSampler ? 2 : 1);
+        }
+
+        // Matches a single MSL texture argument declaration, e.g.
+        //   texture2d<float> fp_t_tcb_C [[texture(2)]]
+        //   texture2d_array<float> tex [[texture(4)]]
+        //   texture3d<float, access::read_write> img [[texture(6)]]
+        // SPIRV-Cross emits one [[texture(N)]] attribute per MSL binding; when an
+        // array of textures shares one declaration (name[N]), the suffix fills N
+        // consecutive indices.
+        //
+        // ALT: Deriving the declared types from the resource layout (setUsages)
+        // instead of parsing MSL was considered first - it is the same info
+        // SPIRV-Cross consumes, so no regex. Rejected because ResourceUsage in
+        // this GAL only carries ResourceType (Texture vs StorageBuffer etc.), not
+        // the SamplerType (texture2d vs texture3d vs cube), so the MSL is the
+        // only place the declared per-binding texture type exists in this
+        // backend. If SamplerType is ever added to ResourceUsage, the maps could
+        // be built from setUsages in MslBindingMap.Build and the regex removed.
+        private static readonly Regex MslTextureDeclarationRegex = new(
+            @"texture(?<kind>2d_array|1d_array|2d_ms|cube_array|3d|2d|cube|1d)<(?<args>[^>]*)>\s*[A-Za-z_]\w*(?<array>\[\s*\d+\s*\])?\s*\[\[\s*texture\s*\(\s*(?<index>\d+)\s*\)\s*\]\]",
+            RegexOptions.Compiled);
+
+        private static Dictionary<uint, MTLTextureType> BuildTextureTypeMap(string msl)
+        {
+            Dictionary<uint, MTLTextureType> map = new();
+
+            foreach (Match match in MslTextureDeclarationRegex.Matches(msl))
+            {
+                // Texel buffers declare as texture2d<T, access::read, texture_buffer>;
+                // the template argument (not the base kind) is what identifies them.
+                MTLTextureType type = match.Groups["args"].Value.Contains("texture_buffer", StringComparison.Ordinal)
+                    ? MTLTextureType.TextureBuffer
+                    : match.Groups["kind"].Value switch
+                    {
+                        "1d" => MTLTextureType.Type1D,
+                        "1d_array" => MTLTextureType.Type1DArray,
+                        "2d" => MTLTextureType.Type2D,
+                        "2d_array" => MTLTextureType.Type2DArray,
+                        "2d_ms" => MTLTextureType.Type2DMultisample,
+                        "3d" => MTLTextureType.Type3D,
+                        "cube" => MTLTextureType.Cube,
+                        "cube_array" => MTLTextureType.CubeArray,
+                        _ => MTLTextureType.Type2D,
+                    };
+
+                uint index = uint.Parse(match.Groups["index"].Value);
+                int count = match.Groups["array"].Success
+                    ? int.Parse(match.Groups["array"].Value.Trim('[', ']', ' '))
+                    : 1;
+
+                for (int i = 0; i < count; i++)
+                {
+                    map[index + (uint)i] = type;
+                }
+            }
+
+            return map;
         }
 
         public ProgramLinkStatus CheckProgramLink(bool blocking)
