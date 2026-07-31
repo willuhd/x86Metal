@@ -50,7 +50,7 @@ namespace Ryujinx.Graphics.Metal
             MTLDepthStencilDescriptor mtlDescriptor = new()
             {
                 DepthCompareFunction = descriptor.DepthCompareFunction,
-                DepthWriteEnabled = descriptor.DepthWriteEnabled
+                IsDepthWriteEnabled = descriptor.DepthWriteEnabled
             };
 
             if (descriptor.StencilTestEnabled)

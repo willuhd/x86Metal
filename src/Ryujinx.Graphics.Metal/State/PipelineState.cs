@@ -93,7 +93,7 @@ namespace Ryujinx.Graphics.Metal
         private readonly void BuildColorAttachment(MTLRenderPipelineColorAttachmentDescriptor descriptor, ColorBlendStateUid blendState)
         {
             descriptor.PixelFormat = blendState.PixelFormat;
-            descriptor.BlendingEnabled = blendState.Enable;
+            descriptor.IsBlendingEnabled = blendState.Enable;
             descriptor.AlphaBlendOperation = blendState.AlphaBlendOperation;
             descriptor.RgbBlendOperation = blendState.RgbBlendOperation;
             descriptor.SourceAlphaBlendFactor = blendState.SourceAlphaBlendFactor;
@@ -177,9 +177,9 @@ namespace Ryujinx.Graphics.Metal
 
             renderPipelineDescriptor.LogicOperationEnabled = LogicOpEnable;
             renderPipelineDescriptor.LogicOperation = LogicOp;
-            renderPipelineDescriptor.AlphaToCoverageEnabled = AlphaToCoverageEnable;
-            renderPipelineDescriptor.AlphaToOneEnabled = AlphaToOneEnable;
-            renderPipelineDescriptor.RasterizationEnabled = !RasterizerDiscardEnable;
+            renderPipelineDescriptor.IsAlphaToCoverageEnabled = AlphaToCoverageEnable;
+            renderPipelineDescriptor.IsAlphaToOneEnabled = AlphaToOneEnable;
+            renderPipelineDescriptor.IsRasterizationEnabled = !RasterizerDiscardEnable;
             renderPipelineDescriptor.SampleCount = Math.Max(1, SamplesCount);
 
             MTLVertexDescriptor vertexDescriptor = BuildVertexDescriptor();

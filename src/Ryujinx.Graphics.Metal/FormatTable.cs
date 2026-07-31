@@ -174,7 +174,7 @@ namespace Ryujinx.Graphics.Metal
 
             if (IsD24S8(format))
             {
-                if (!MTLDevice.CreateSystemDefaultDevice().Depth24Stencil8PixelFormatSupported)
+                if (!MTLDevice.CreateSystemDefaultDevice().IsDepth24Stencil8PixelFormatSupported)
                 {
                     mtlFormat = MTLPixelFormat.Depth32FloatStencil8;
                 }
