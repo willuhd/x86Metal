@@ -998,6 +998,13 @@ namespace Ryujinx.Graphics.Metal
             }
         }
 
+        private static bool HasStencil(MTLPixelFormat format)
+        {
+            return format is MTLPixelFormat.Stencil8
+                or MTLPixelFormat.Depth24UnormStencil8
+                or MTLPixelFormat.Depth32FloatStencil8;
+        }
+
         private static ref EncoderState.ArrayRef<T> GetArrayRef<T>(ref EncoderState.ArrayRef<T>[] array, int index, int growthSize = 1)
         {
             ArgumentOutOfRangeException.ThrowIfNegative(index);
@@ -1014,7 +1021,20 @@ namespace Ryujinx.Graphics.Metal
         {
             if (DepthStencil != null)
             {
-                MTLDepthStencilState state = _depthStencilCache.GetOrCreate(_currentState.DepthStencilUid);
+                DepthStencilUid uid = _currentState.DepthStencilUid;
+
+                // FIX: Crash "MTLDepthStencilDescriptor uses frontFaceStencil but MTLRenderPassDescriptor
+                // has a nil stencilAttachment texture" (validated on draw, fatal MTLReportFailure assert).
+                // Guests legally enable the stencil test while binding a depth-only attachment (D32F/D16);
+                // GL/Vulkan treat this as "stencil always passes, no writes". Strip stencil from the state
+                // when the attachment lacks a stencil component so behavior matches those backends. The
+                // stripped variant is cached under its own UID hash.
+                if (uid.StencilTestEnabled && !HasStencil(_currentState.DepthStencil.GetHandle().PixelFormat))
+                {
+                    uid.StencilTestEnabled = false;
+                }
+
+                MTLDepthStencilState state = _depthStencilCache.GetOrCreate(uid);
 
                 renderCommandEncoder.SetDepthStencilState(state);
             }
