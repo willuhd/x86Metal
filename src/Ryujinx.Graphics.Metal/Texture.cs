@@ -18,10 +18,24 @@ namespace Ryujinx.Graphics.Metal
         {
             MTLPixelFormat pixelFormat = FormatTable.GetFormat(Info.Format);
 
+            // FIX: Metal validation aborts at dispatch when a compute kernel writes a
+            // texture created without MTLTextureUsageShaderWrite, e.g. Monopoly crash
+            // "Compute Function(kernelMain): writes texture (cp_i_cb2_48_rg32ui[2])
+            // whose usage (0x11) doesn't specify MTLTextureUsageShaderWrite (0x02)" -
+            // a bindless image-pool slot used for image load/store. The previous
+            // MTLTextureUsage.Unknown left textures un-writable by shaders (it only
+            // ever worked because sampling and view creation need no explicit bit).
+            // Usage is set conservatively for all formats, mirroring the Vulkan
+            // backend's format-driven usage (refs/Ryubing TextureStorage.cs
+            // GetImageUsage): ShaderRead|ShaderWrite for everything, RenderTarget for
+            // textures used as attachments, and PixelFormatView for the different-
+            // format views (e.g. X32Stencil8 view of a D32S8 texture) this backend
+            // creates. Extra bits are harmless - a texture is never required to be
+            // used for every declared usage.
             MTLTextureDescriptor descriptor = new()
             {
                 PixelFormat = pixelFormat,
-                Usage = MTLTextureUsage.Unknown,
+                Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget | MTLTextureUsage.PixelFormatView,
                 SampleCount = (ulong)Info.Samples,
                 TextureType = Info.Target.Convert(),
                 Width = (ulong)Info.Width,
@@ -107,6 +121,11 @@ namespace Ryujinx.Graphics.Metal
             MtlFormat = pixelFormat;
             FirstLayer = firstLayer;
             FirstLevel = firstLevel;
+        }
+
+        public override MTLTexture GetIdentityHandle()
+        {
+            return _identitySwizzleHandle;
         }
 
         public void PopulateRenderPassAttachment(MTLRenderPassColorAttachmentDescriptor descriptor)

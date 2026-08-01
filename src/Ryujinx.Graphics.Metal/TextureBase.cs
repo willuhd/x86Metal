@@ -46,6 +46,17 @@ namespace Ryujinx.Graphics.Metal
             return MtlTexture;
         }
 
+        // FIX: Returns the un-swizzled identity handle. Swizzle views created via
+        // newTextureView(swizzle:) report usage 0x11 (ShaderRead|PixelFormatView) -
+        // they CANNOT be written by shaders, and Metal aborts at dispatch when a
+        // compute kernel writes one ("writes texture ... whose usage (0x11) doesn't
+        // specify MTLTextureUsageShaderWrite"). Image load/store slots must use the
+        // identity handle: storage images ignore swizzle anyway (Vulkan semantics).
+        public virtual MTLTexture GetIdentityHandle()
+        {
+            return GetHandle();
+        }
+
         public virtual void Release()
         {
             Dispose();

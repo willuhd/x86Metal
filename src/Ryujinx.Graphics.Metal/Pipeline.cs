@@ -67,7 +67,7 @@ namespace Ryujinx.Graphics.Metal
                 Height = 1,
                 Depth = 1,
                 MipmapLevelCount = 1,
-                Usage = MTLTextureUsage.ShaderRead,
+                Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite,
                 TextureType = MTLTextureType.Type2D,
             };
             DummyTexture = _device.NewTexture(texDesc);
@@ -78,7 +78,9 @@ namespace Ryujinx.Graphics.Metal
             // GL/Vulkan tolerate this). On mismatch we substitute a 1x1 dummy of
             // the declared type, like Dolphin's MTLStateTracker which swaps null
             // slots for a dummy texture. These placeholders cover every sampled
-            // type a shader can declare.
+            // type a shader can declare. They also carry ShaderWrite: a compute
+            // kernel writing a null/mismatched image slot would otherwise assert
+            // "writes texture whose usage doesn't specify MTLTextureUsageShaderWrite".
             using MTLTextureDescriptor texDesc1D = new()
             {
                 PixelFormat = MTLPixelFormat.RGBA8Unorm,
@@ -86,7 +88,7 @@ namespace Ryujinx.Graphics.Metal
                 Height = 1,
                 Depth = 1,
                 MipmapLevelCount = 1,
-                Usage = MTLTextureUsage.ShaderRead,
+                Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite,
                 TextureType = MTLTextureType.Type1D,
             };
             DummyTexture1D = _device.NewTexture(texDesc1D);
@@ -98,7 +100,7 @@ namespace Ryujinx.Graphics.Metal
                 Height = 1,
                 Depth = 1,
                 MipmapLevelCount = 1,
-                Usage = MTLTextureUsage.ShaderRead,
+                Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite,
                 TextureType = MTLTextureType.Type3D,
             };
             DummyTexture3D = _device.NewTexture(texDesc3D);
@@ -113,7 +115,7 @@ namespace Ryujinx.Graphics.Metal
                 Height = 1,
                 Depth = 1,
                 MipmapLevelCount = 1,
-                Usage = MTLTextureUsage.ShaderRead,
+                Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite,
                 TextureType = MTLTextureType.Type1DArray,
                 ArrayLength = 1,
             };
@@ -126,7 +128,7 @@ namespace Ryujinx.Graphics.Metal
                 Height = 1,
                 Depth = 1,
                 MipmapLevelCount = 1,
-                Usage = MTLTextureUsage.ShaderRead,
+                Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite,
                 TextureType = MTLTextureType.Type2DArray,
                 ArrayLength = 1,
             };
@@ -139,7 +141,7 @@ namespace Ryujinx.Graphics.Metal
                 Height = 1,
                 Depth = 1,
                 MipmapLevelCount = 1,
-                Usage = MTLTextureUsage.ShaderRead,
+                Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite,
                 TextureType = MTLTextureType.CubeArray,
                 ArrayLength = 6,
             };

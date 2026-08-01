@@ -1433,8 +1433,30 @@ namespace Ryujinx.Graphics.Metal
 
             if (storage != null)
             {
-                MTLTexture mtlTexture = storage.GetHandle();
+                // Use the identity handle: swizzle views cannot be shader-written
+                // (see TextureBase.GetIdentityHandle) and image access ignores swizzle.
+                MTLTexture mtlTexture = storage.GetIdentityHandle();
                 return mtlTexture.NativePtr;
+            }
+
+            return IntPtr.Zero;
+        }
+
+        private readonly IntPtr AddressForImage(ref TextureRef image)
+        {
+            TextureBase storage = image.Storage;
+
+            if (storage != null)
+            {
+                if (storage is TextureBuffer textureBuffer)
+                {
+                    textureBuffer.RebuildStorage(false);
+                    return textureBuffer.GetHandle().NativePtr;
+                }
+
+                // Identity handle: swizzle views cannot be shader-written (see
+                // TextureBase.GetIdentityHandle) and image access ignores swizzle.
+                return storage.GetIdentityHandle().NativePtr;
             }
 
             return IntPtr.Zero;
@@ -1785,7 +1807,7 @@ namespace Ryujinx.Graphics.Metal
                                 for (int i = 0; i < images.Length; i++)
                                 {
                                     TextureRef img = images[i];
-                                    IntPtr nativePtr = AddressForTexture(ref img);
+                                    IntPtr nativePtr = AddressForImage(ref img);
                                     if (nativePtr == IntPtr.Zero) continue;
 
                                     MTLTexture mtlTexture = new MTLTexture(nativePtr);
@@ -2074,7 +2096,7 @@ namespace Ryujinx.Graphics.Metal
                                 for (int i = 0; i < images.Length; i++)
                                 {
                                     TextureRef img = images[i];
-                                    IntPtr nativePtr = AddressForTexture(ref img);
+                                    IntPtr nativePtr = AddressForImage(ref img);
 
                                     if (nativePtr != IntPtr.Zero)
                                     {
