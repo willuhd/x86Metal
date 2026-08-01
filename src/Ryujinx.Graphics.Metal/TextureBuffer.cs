@@ -22,6 +22,20 @@ namespace Ryujinx.Graphics.Metal
         {
             MTLPixelFormat pixelFormat = FormatTable.GetFormat(Info.Format);
 
+            // FIX: Crash "MTLTextureDescriptor has invalid pixelFormat (40)" at texture
+            // creation (Monopoly gameplay) - the Intel driver rejects descriptors whose
+            // pixel format is not in Metal's texel-buffer-capable set. MTLTextureType-
+            // TextureBuffer only accepts the 24 integer/float RG formats; packed RGB
+            // formats like B5G6R5Unorm (= 40) map 1:1 from the guest format through
+            // FormatTable and are invalid here (Vulkan accepts packed formats for
+            // buffer views, so this is Metal-only). Translated shaders read texel
+            // buffers as texture_buffer<float> regardless of guest format, so R32Float
+            // is a safe fallback that keeps creation valid.
+            if (!IsTexelBufferFormat(pixelFormat))
+            {
+                pixelFormat = MTLPixelFormat.R32Float;
+            }
+
             // FIX: Crash "resourceOptions (0x10) must match backing buffer resource options (0x0)"
             // from newTextureWithDescriptor:offset:bytesPerRow: (MTLDebugBuffer assert, MiiEdit).
             // A fresh MTLTextureDescriptor defaults to StorageMode.Managed (0x10) on macOS, but
@@ -38,6 +52,23 @@ namespace Ryujinx.Graphics.Metal
             };
 
             MtlFormat = pixelFormat;
+        }
+
+        // FIX: Formats Metal accepts for MTLTextureTypeTextureBuffer (integer and float
+        // RG formats only - no packed/compressed/depth formats). Anything else must be
+        // replaced with a fallback before creation, see the ctor.
+        private static bool IsTexelBufferFormat(MTLPixelFormat format)
+        {
+            return format is
+                MTLPixelFormat.R8Uint or MTLPixelFormat.R8Sint or
+                MTLPixelFormat.R16Uint or MTLPixelFormat.R16Sint or MTLPixelFormat.R16Float or
+                MTLPixelFormat.R32Uint or MTLPixelFormat.R32Sint or MTLPixelFormat.R32Float or
+                MTLPixelFormat.RG8Uint or MTLPixelFormat.RG8Sint or
+                MTLPixelFormat.RG16Uint or MTLPixelFormat.RG16Sint or MTLPixelFormat.RG16Float or
+                MTLPixelFormat.RG32Uint or MTLPixelFormat.RG32Sint or MTLPixelFormat.RG32Float or
+                MTLPixelFormat.RGBA8Uint or MTLPixelFormat.RGBA8Sint or
+                MTLPixelFormat.RGBA16Uint or MTLPixelFormat.RGBA16Sint or MTLPixelFormat.RGBA16Float or
+                MTLPixelFormat.RGBA32Uint or MTLPixelFormat.RGBA32Sint or MTLPixelFormat.RGBA32Float;
         }
 
         public void RebuildStorage(bool write)
@@ -60,7 +91,15 @@ namespace Ryujinx.Graphics.Metal
             {
                 DisposableBuffer buffer = _buffer.Get(Pipeline.Cbs, _offset, _size, write);
 
-                _descriptor.Width = (uint)(_size / Info.BytesPerPixel);
+                // FIX: Crash at texture creation with no log message - the Intel KBL
+                // driver rejects buffer-texture views with width 0:
+                // "MTLTextureDescriptor has width of zero" (validateTextureDescriptor
+                // at newTextureWithDescriptor:offset:bytesPerRow:). The GPU layer can
+                // create buffer textures over ranges smaller than one texel (e.g. a
+                // 4-byte range for an 8-byte format), making _size / BytesPerPixel
+                // zero. Clamp to a 1-texel view - reads stay in bounds of the backing
+                // buffer and the view is never accessed beyond the real range anyway.
+                _descriptor.Width = (uint)Math.Max(1, _size / Info.BytesPerPixel);
                 MtlTexture = buffer.Value.NewTexture(_descriptor, (ulong)_offset, (ulong)((_size + 255) & ~255));
             }
 
