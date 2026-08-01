@@ -45,5 +45,96 @@ namespace Ryujinx.Graphics.Metal
                 outputUint[j] = depthStencil;
             }
         }
+
+        // Splits interleaved D32FloatS8 (8 bytes/texel: [depth float][stencil][3 pad])
+        // rows (padded to inputRowStride) into a contiguous float32 depth plane and a
+        // contiguous uint8 stencil plane. Required because Metal only allows blitting
+        // a single component of a combined depth-stencil texture at a time.
+        public static void SplitD32S8(Span<byte> depthPlane, Span<byte> stencilPlane, ReadOnlySpan<byte> input, int width, int height, int inputRowStride)
+        {
+            int depthRowStride = width * 4;
+            int stencilRowStride = width;
+            const int TexelSize = 8;
+
+            for (int y = 0; y < height; y++)
+            {
+                ReadOnlySpan<byte> srcRow = input.Slice(y * inputRowStride, width * TexelSize);
+                Span<byte> dstDepthRow = depthPlane.Slice(y * depthRowStride, width * 4);
+                Span<byte> dstStencilRow = stencilPlane.Slice(y * stencilRowStride, width);
+
+                for (int x = 0; x < width; x++)
+                {
+                    srcRow.Slice(x * TexelSize, 4).CopyTo(dstDepthRow.Slice(x * 4));
+                    dstStencilRow[x] = srcRow[x * TexelSize + 4];
+                }
+            }
+        }
+
+        // Same as SplitD32S8 for D24UnormS8 (4 bytes/texel: [24-bit depth][stencil]).
+        public static void SplitD24S8(Span<byte> depthPlane, Span<byte> stencilPlane, ReadOnlySpan<byte> input, int width, int height, int inputRowStride)
+        {
+            int depthRowStride = width * 3;
+            int stencilRowStride = width;
+            const int TexelSize = 4;
+
+            for (int y = 0; y < height; y++)
+            {
+                ReadOnlySpan<byte> srcRow = input.Slice(y * inputRowStride, width * TexelSize);
+                Span<byte> dstDepthRow = depthPlane.Slice(y * depthRowStride, width * 3);
+                Span<byte> dstStencilRow = stencilPlane.Slice(y * stencilRowStride, width);
+
+                for (int x = 0; x < width; x++)
+                {
+                    srcRow.Slice(x * TexelSize, 3).CopyTo(dstDepthRow.Slice(x * 3));
+                    dstStencilRow[x] = srcRow[x * TexelSize + 3];
+                }
+            }
+        }
+
+        // Reverses SplitD32S8: contiguous planes back to interleaved D32FloatS8 rows
+        // (padded to outputRowStride). Padding bytes of each texel are zeroed.
+        public static void InterleaveD32S8(Span<byte> output, ReadOnlySpan<byte> depthPlane, ReadOnlySpan<byte> stencilPlane, int width, int height, int outputRowStride)
+        {
+            int depthRowStride = width * 4;
+            int stencilRowStride = width;
+            const int TexelSize = 8;
+
+            for (int y = 0; y < height; y++)
+            {
+                Span<byte> dstRow = output.Slice(y * outputRowStride, width * TexelSize);
+                ReadOnlySpan<byte> srcDepthRow = depthPlane.Slice(y * depthRowStride, width * 4);
+                ReadOnlySpan<byte> srcStencilRow = stencilPlane.Slice(y * stencilRowStride, width);
+
+                for (int x = 0; x < width; x++)
+                {
+                    srcDepthRow.Slice(x * 4, 4).CopyTo(dstRow.Slice(x * TexelSize));
+                    dstRow[x * TexelSize + 4] = srcStencilRow[x];
+                    dstRow[x * TexelSize + 5] = 0;
+                    dstRow[x * TexelSize + 6] = 0;
+                    dstRow[x * TexelSize + 7] = 0;
+                }
+            }
+        }
+
+        // Reverses SplitD24S8: planes back to interleaved D24UnormS8 rows.
+        public static void InterleaveD24S8(Span<byte> output, ReadOnlySpan<byte> depthPlane, ReadOnlySpan<byte> stencilPlane, int width, int height, int outputRowStride)
+        {
+            int depthRowStride = width * 3;
+            int stencilRowStride = width;
+            const int TexelSize = 4;
+
+            for (int y = 0; y < height; y++)
+            {
+                Span<byte> dstRow = output.Slice(y * outputRowStride, width * TexelSize);
+                ReadOnlySpan<byte> srcDepthRow = depthPlane.Slice(y * depthRowStride, width * 3);
+                ReadOnlySpan<byte> srcStencilRow = stencilPlane.Slice(y * stencilRowStride, width);
+
+                for (int x = 0; x < width; x++)
+                {
+                    srcDepthRow.Slice(x * 3, 3).CopyTo(dstRow.Slice(x * TexelSize));
+                    dstRow[x * TexelSize + 3] = srcStencilRow[x];
+                }
+            }
+        }
     }
 }

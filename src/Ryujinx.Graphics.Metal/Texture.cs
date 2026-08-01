@@ -300,6 +300,14 @@ namespace Ryujinx.Graphics.Metal
             Auto<DisposableBuffer> autoBuffer = Renderer.BufferManager.GetBuffer(range.Handle, true);
             MTLBuffer mtlBuffer = autoBuffer.Get(cbs, range.Offset, outSize).Value;
 
+            if (IsCombinedDepthStencil())
+            {
+                // Combined depth-stencil readback must be split into planes and
+                // re-interleaved (see CopyToBufferDepthStencil).
+                CopyToBufferDepthStencil(cbs, mtlBuffer, range.Offset, outSize, hostSize, layer, level);
+                return;
+            }
+
             if (PrepareOutputBuffer(cbs, hostSize, mtlBuffer, out MTLBuffer copyToBuffer, out BufferHolder tempCopyHolder))
             {
                 offset = 0;
@@ -373,6 +381,236 @@ namespace Ryujinx.Graphics.Metal
         private bool NeedsD24S8Conversion()
         {
             return FormatTable.IsD24S8(Info.Format) && MtlFormat == MTLPixelFormat.Depth32FloatStencil8;
+        }
+
+        // FIX: Metal rejects blits with MTLBlitOptionNone (the default) into or out of
+        // COMBINED depth-stencil textures - Monopoly crashes with
+        // "option (MTLBlitOptionNone) is not a valid MTLBlitOption for destinationTexture
+        // with pixel format MTLPixelFormatDepth32Float_Stencil8" on texture upload.
+        // Combined formats must be copied one component at a time, so all DS uploads/
+        // readbacks are split into a depth plane and a stencil plane, each blitted with
+        // its own MTLBlitOption. Vulkan/GL upload interleaved D32S8 in one copy, which
+        // is why upstream (Ryujinx.Graphics.Gpu) has no such code. Guest interleaved
+        // layout matches host layout (stencil byte at offset 4 for D32S8, byte 3 for
+        // D24S8 - see FormatConverter).
+        internal bool IsCombinedDepthStencil()
+        {
+            return MtlFormat is MTLPixelFormat.Depth32FloatStencil8 or MTLPixelFormat.Depth24UnormStencil8;
+        }
+
+        private bool IsD24Combined()
+        {
+            return MtlFormat == MTLPixelFormat.Depth24UnormStencil8;
+        }
+
+        private int GetDepthBytesPerTexel()
+        {
+            return IsD24Combined() ? 3 : 4;
+        }
+
+        // Uploads interleaved depth-stencil rows (padded to inputRowStride) by splitting
+        // them into a depth plane and a stencil plane and blitting each with the matching
+        // MTLBlitOption. Depth-stencil textures are never 3D, so depth is always 1 slice.
+        private void CopyDepthStencilToTexture(
+            MTLBlitCommandEncoder blit,
+            ReadOnlySpan<byte> data,
+            int width, int height,
+            int layer, int level,
+            int inputRowStride,
+            MTLOrigin origin)
+        {
+            int depthBytesPerTexel = GetDepthBytesPerTexel();
+            int depthStride = width * depthBytesPerTexel;
+            int stencilStride = width;
+            int depthSize = depthStride * height;
+            int stencilSize = stencilStride * height;
+
+            using BufferHolder depthHolder = Renderer.BufferManager.Create(depthSize);
+            using BufferHolder stencilHolder = Renderer.BufferManager.Create(stencilSize);
+
+            if (IsD24Combined())
+            {
+                FormatConverter.SplitD24S8(depthHolder.GetDataStorage(0, depthSize), stencilHolder.GetDataStorage(0, stencilSize), data, width, height, inputRowStride);
+            }
+            else
+            {
+                FormatConverter.SplitD32S8(depthHolder.GetDataStorage(0, depthSize), stencilHolder.GetDataStorage(0, stencilSize), data, width, height, inputRowStride);
+            }
+
+            MTLBuffer depthBuffer = depthHolder.GetBuffer().Get(Pipeline.Cbs).Value;
+            MTLBuffer stencilBuffer = stencilHolder.GetBuffer().Get(Pipeline.Cbs).Value;
+
+            blit.CopyFromBuffer(
+                depthBuffer, 0, (ulong)depthStride, (ulong)depthSize,
+                new MTLSize { width = (ulong)width, height = (ulong)height, depth = 1 },
+                MtlTexture, (ulong)layer, (ulong)level, origin,
+                MTLBlitOption.DepthFromDepthStencil);
+
+            blit.CopyFromBuffer(
+                stencilBuffer, 0, (ulong)stencilStride, (ulong)stencilSize,
+                new MTLSize { width = (ulong)width, height = (ulong)height, depth = 1 },
+                MtlTexture, (ulong)layer, (ulong)level, origin,
+                MTLBlitOption.StencilFromDepthStencil);
+        }
+
+        // Readback counterpart of CopyDepthStencilToTexture: copies the depth plane and
+        // stencil plane of each mip/layer into dstBuffer at split offsets (depth plane
+        // first, then the stencil plane after it). The buffer must be interleaved back
+        // on the CPU (InterleaveDepthStencil) once the GPU work completes.
+        internal void CopyDepthStencilPlanesToBuffer(
+            CommandBufferScoped cbs,
+            MTLBuffer dstBuffer,
+            int dstLayer, int dstLevel, int dstLayers, int dstLevels, bool singleSlice)
+        {
+            MTLBlitCommandEncoder blit = cbs.Encoders.EnsureBlitEncoder();
+
+            int layers = singleSlice ? 1 : dstLayers;
+            int depthBytesPerTexel = GetDepthBytesPerTexel();
+
+            int stencilBase = 0;
+
+            for (int oLevel = 0; oLevel < dstLevels; oLevel++)
+            {
+                int level = oLevel + dstLevel;
+                stencilBase += Math.Max(1, Info.Width >> level) * Math.Max(1, Info.Height >> level) * depthBytesPerTexel * layers;
+            }
+
+            int depthOffset = 0;
+            int stencilOffset = stencilBase;
+
+            for (int oLevel = 0; oLevel < dstLevels; oLevel++)
+            {
+                int level = oLevel + dstLevel;
+                int width = Math.Max(1, Info.Width >> level);
+                int height = Math.Max(1, Info.Height >> level);
+                int depthSize = width * height * depthBytesPerTexel;
+                int stencilSize = width * height;
+
+                for (int oLayer = 0; oLayer < layers; oLayer++)
+                {
+                    int layer = dstLayer + oLayer;
+
+                    blit.CopyFromTexture(
+                        MtlTexture, (ulong)layer, (ulong)level,
+                        new MTLOrigin(), new MTLSize { width = (ulong)width, height = (ulong)height, depth = 1 },
+                        dstBuffer, (ulong)depthOffset, (ulong)(width * depthBytesPerTexel), (ulong)depthSize,
+                        MTLBlitOption.DepthFromDepthStencil);
+
+                    blit.CopyFromTexture(
+                        MtlTexture, (ulong)layer, (ulong)level,
+                        new MTLOrigin(), new MTLSize { width = (ulong)width, height = (ulong)height, depth = 1 },
+                        dstBuffer, (ulong)stencilOffset, (ulong)width, (ulong)stencilSize,
+                        MTLBlitOption.StencilFromDepthStencil);
+
+                    depthOffset += depthSize;
+                    stencilOffset += stencilSize;
+                }
+            }
+        }
+
+        // CPU counterpart of CopyDepthStencilPlanesToBuffer: re-interleaves the planes
+        // (stored at split offsets in storage) back into the host layout the callers
+        // expect. Must only run after the plane-copy GPU work has completed.
+        internal void InterleaveDepthStencil(BufferHolder storage, int size, int dstLayer, int dstLevel, int dstLayers, int dstLevels, bool singleSlice)
+        {
+            int layers = singleSlice ? 1 : dstLayers;
+            int depthBytesPerTexel = GetDepthBytesPerTexel();
+            bool isD24 = IsD24Combined();
+
+            int stencilBase = 0;
+
+            for (int oLevel = 0; oLevel < dstLevels; oLevel++)
+            {
+                int level = oLevel + dstLevel;
+                stencilBase += Math.Max(1, Info.Width >> level) * Math.Max(1, Info.Height >> level) * depthBytesPerTexel * layers;
+            }
+
+            Span<byte> planes = storage.GetDataStorage(0, size);
+            Span<byte> depthPlane = planes[..stencilBase];
+            Span<byte> stencilPlane = planes.Slice(stencilBase, size - stencilBase);
+
+            byte[] temp = new byte[size];
+            Span<byte> output = temp;
+
+            int depthOffset = 0;
+            int stencilOffset = 0;
+            int outputOffset = 0;
+
+            for (int oLevel = 0; oLevel < dstLevels; oLevel++)
+            {
+                int level = oLevel + dstLevel;
+                int width = Math.Max(1, Info.Width >> level);
+                int height = Math.Max(1, Info.Height >> level);
+                int mipSize = Info.GetMipSize2D(level);
+
+                for (int oLayer = 0; oLayer < layers; oLayer++)
+                {
+                    if (isD24)
+                    {
+                        FormatConverter.InterleaveD24S8(output.Slice(outputOffset, mipSize), depthPlane.Slice(depthOffset, width * height * 3), stencilPlane.Slice(stencilOffset, width * height), width, height, mipSize);
+                    }
+                    else
+                    {
+                        FormatConverter.InterleaveD32S8(output.Slice(outputOffset, mipSize), depthPlane.Slice(depthOffset, width * height * 4), stencilPlane.Slice(stencilOffset, width * height), width, height, mipSize);
+                    }
+
+                    depthOffset += width * height * depthBytesPerTexel;
+                    stencilOffset += width * height;
+                    outputOffset += mipSize;
+                }
+            }
+
+            output.CopyTo(storage.GetDataStorage(0, size));
+        }
+
+        // FIX: CopyTo(BufferRange) readback for combined depth-stencil textures. The
+        // planes are blitted into a temp staging buffer first, all commands are flushed
+        // so they are complete, the planes are re-interleaved on the CPU (the staging
+        // buffer is Shared storage) and the result is copied to the target buffer. For
+        // D24S8 guest textures stored as D32S8 the interleaved data is additionally
+        // converted to the guest D24S8 layout on the CPU (FormatConverter).
+        private void CopyToBufferDepthStencil(CommandBufferScoped cbs, MTLBuffer target, int targetOffset, int outSize, int hostSize, int layer, int level)
+        {
+            int depthBytesPerTexel = GetDepthBytesPerTexel();
+            int width = Math.Max(1, Info.Width >> level);
+            int height = Math.Max(1, Info.Height >> level);
+            int depthSize = width * height * depthBytesPerTexel;
+            int stencilSize = width * height;
+
+            using BufferHolder temp = Renderer.BufferManager.Create(depthSize + stencilSize);
+            MTLBuffer tempBuffer = temp.GetBuffer().Get(cbs).Value;
+
+            CopyDepthStencilPlanesToBuffer(cbs, tempBuffer, layer, level, 1, 1, singleSlice: true);
+
+            Renderer.FlushAllCommands();
+
+            Span<byte> planes = temp.GetDataStorage(0, depthSize + stencilSize);
+
+            byte[] result = new byte[hostSize];
+            Span<byte> output = result;
+
+            if (IsD24Combined())
+            {
+                FormatConverter.InterleaveD24S8(output, planes[..depthSize], planes.Slice(depthSize, stencilSize), width, height, Info.GetMipStride(level));
+            }
+            else
+            {
+                FormatConverter.InterleaveD32S8(output, planes[..depthSize], planes.Slice(depthSize, stencilSize), width, height, Info.GetMipStride(level));
+            }
+
+            if (NeedsD24S8Conversion())
+            {
+                byte[] guestLayout = new byte[outSize];
+                FormatConverter.ConvertD32FS8ToD24S8(guestLayout, output);
+                result = guestLayout;
+            }
+
+            temp.SetDataUnchecked(0, result);
+
+            using (CommandBufferScoped cbs2 = Renderer.CommandBufferPool.Rent())
+            {
+                cbs2.Encoders.EnsureBlitEncoder().CopyFromBuffer(tempBuffer, 0, target, (ulong)targetOffset, (ulong)result.Length);
+            }
         }
 
         public void CopyFromOrToBuffer(
@@ -520,6 +758,53 @@ namespace Ryujinx.Graphics.Metal
 
             Span<byte> dataSpan = data.Memory.Span;
 
+            if (IsCombinedDepthStencil())
+            {
+                // Split into depth/stencil planes per mip/layer - blitting interleaved
+                // data into a combined depth-stencil texture is not allowed by Metal.
+                if (NeedsD24S8Conversion())
+                {
+                    // FIX: Guest D24S8 data (4 bpp) is stored as host D32S8 (8 bpp) on
+                    // devices without D24S8 support - convert to the host layout before
+                    // splitting, otherwise SplitD32S8 reads past the (4 bpp) input and
+                    // throws ArgumentOutOfRangeException. Same conversion CopyDataToBuffer
+                    // does for the layer/level SetData path.
+                    byte[] hostLayout = new byte[GetBufferDataLength(dataSpan.Length)];
+                    FormatConverter.ConvertD24S8ToD32FS8(hostLayout, dataSpan);
+                    dataSpan = hostLayout;
+                }
+
+                int dataOffset = 0;
+
+                for (int level = 0; level < Info.Levels; level++)
+                {
+                    int mipSize = GetBufferDataLength(Info.GetMipSize2D(level));
+
+                    if ((uint)(dataOffset + mipSize) > (uint)dataSpan.Length)
+                    {
+                        return;
+                    }
+
+                    int mipWidth = Math.Max(1, Info.Width >> level);
+                    int mipHeight = Math.Max(1, Info.Height >> level);
+
+                    for (int layer = 0; layer < Info.GetLayers(); layer++)
+                    {
+                        CopyDepthStencilToTexture(
+                            blitCommandEncoder,
+                            dataSpan.Slice(dataOffset, mipSize),
+                            mipWidth, mipHeight,
+                            layer, level,
+                            GetBufferDataLength(Info.GetMipStride(level)),
+                            new MTLOrigin());
+
+                        dataOffset += mipSize;
+                    }
+                }
+
+                return;
+            }
+
             BufferHolder buffer = Renderer.BufferManager.Create(dataSpan.Length);
             buffer.SetDataUnchecked(0, dataSpan);
             MTLBuffer mtlBuffer = buffer.GetBuffer(false).Get(Pipeline.Cbs).Value;
@@ -585,6 +870,46 @@ namespace Ryujinx.Graphics.Metal
 
             CopyDataToBuffer(bufferHolder.GetDataStorage(0, bufferDataLength), data);
 
+            if (IsCombinedDepthStencil())
+            {
+                // Split into depth/stencil planes - the staging data (already converted
+                // to host layout by CopyDataToBuffer) is interleaved, which Metal cannot
+                // blit into a combined depth-stencil texture.
+                MTLBlitCommandEncoder blit = cbs.Encoders.EnsureBlitEncoder();
+                Span<byte> storage = bufferHolder.GetDataStorage(0, bufferDataLength);
+                int offset = 0;
+
+                for (int oLevel = 0; oLevel < levels; oLevel++)
+                {
+                    int dstLevel = oLevel + level;
+                    int mipSize = GetBufferDataLength(Info.GetMipSize2D(dstLevel));
+                    int mipSizeLevel = mipSize * layers;
+
+                    if ((uint)(offset + mipSizeLevel) > (uint)bufferDataLength)
+                    {
+                        break;
+                    }
+
+                    int mipWidth = Math.Max(1, Info.Width >> dstLevel);
+                    int mipHeight = Math.Max(1, Info.Height >> dstLevel);
+
+                    for (int oLayer = 0; oLayer < layers; oLayer++)
+                    {
+                        CopyDepthStencilToTexture(
+                            blit,
+                            storage.Slice(offset + oLayer * mipSize, mipSize),
+                            mipWidth, mipHeight,
+                            layer + oLayer, dstLevel,
+                            GetBufferDataLength(Info.GetMipStride(dstLevel)),
+                            new MTLOrigin());
+                    }
+
+                    offset += mipSizeLevel;
+                }
+
+                return;
+            }
+
             MTLBuffer buffer = bufferHolder.GetBuffer().Get(cbs).Value;
             MTLTexture image = GetHandle();
 
@@ -610,6 +935,32 @@ namespace Ryujinx.Graphics.Metal
             }
 
             Span<byte> dataSpan = data.Memory.Span;
+
+            if (IsCombinedDepthStencil())
+            {
+                // Split into depth/stencil planes - blitting interleaved region data
+                // into a combined depth-stencil texture is not allowed by Metal.
+                Span<byte> regionData = dataSpan;
+
+                if (NeedsD24S8Conversion())
+                {
+                    // Convert guest D24S8 (4 bpp) region data to host D32S8 (8 bpp)
+                    // before splitting, like CopyDataToBuffer does (see SetData).
+                    byte[] hostLayout = new byte[GetBufferDataLength(dataSpan.Length)];
+                    FormatConverter.ConvertD24S8ToD32FS8(hostLayout, dataSpan);
+                    regionData = hostLayout;
+                }
+
+                CopyDepthStencilToTexture(
+                    blitCommandEncoder,
+                    regionData,
+                    region.Width, region.Height,
+                    layer, level,
+                    GetBufferDataLength(Info.GetMipStride(level)),
+                    new MTLOrigin { x = (ulong)region.X, y = (ulong)region.Y });
+
+                return;
+            }
 
             BufferHolder buffer = Renderer.BufferManager.Create(dataSpan.Length);
             buffer.SetDataUnchecked(0, dataSpan);

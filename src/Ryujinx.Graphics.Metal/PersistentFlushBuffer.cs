@@ -64,15 +64,30 @@ namespace Ryujinx.Graphics.Metal
 
             BufferHolder flushStorage = ResizeIfNeeded(size);
 
+            bool combined = view.IsCombinedDepthStencil();
+
             using (CommandBufferScoped cbs = cbp.Rent())
             {
                 MTLBuffer buffer = flushStorage.GetBuffer().Get(cbs).Value;
                 MTLTexture image = view.GetHandle();
 
-                view.CopyFromOrToBuffer(cbs, buffer, image, size, true, 0, 0, info.GetLayers(), info.Levels, singleSlice: false);
+                if (combined)
+                {
+                    view.CopyDepthStencilPlanesToBuffer(cbs, buffer, 0, 0, info.GetLayers(), info.Levels, singleSlice: false);
+                }
+                else
+                {
+                    view.CopyFromOrToBuffer(cbs, buffer, image, size, true, 0, 0, info.GetLayers(), info.Levels, singleSlice: false);
+                }
             }
 
             flushStorage.WaitForFences();
+
+            if (combined)
+            {
+                view.InterleaveDepthStencil(flushStorage, size, 0, 0, info.GetLayers(), info.Levels, singleSlice: false);
+            }
+
             return flushStorage.GetDataStorage(0, size);
         }
 
@@ -80,15 +95,30 @@ namespace Ryujinx.Graphics.Metal
         {
             BufferHolder flushStorage = ResizeIfNeeded(size);
 
+            bool combined = view.IsCombinedDepthStencil();
+
             using (CommandBufferScoped cbs = cbp.Rent())
             {
                 MTLBuffer buffer = flushStorage.GetBuffer().Get(cbs).Value;
                 MTLTexture image = view.GetHandle();
 
-                view.CopyFromOrToBuffer(cbs, buffer, image, size, true, layer, level, 1, 1, singleSlice: true);
+                if (combined)
+                {
+                    view.CopyDepthStencilPlanesToBuffer(cbs, buffer, layer, level, 1, 1, singleSlice: true);
+                }
+                else
+                {
+                    view.CopyFromOrToBuffer(cbs, buffer, image, size, true, layer, level, 1, 1, singleSlice: true);
+                }
             }
 
             flushStorage.WaitForFences();
+
+            if (combined)
+            {
+                view.InterleaveDepthStencil(flushStorage, size, layer, level, 1, 1, singleSlice: true);
+            }
+
             return flushStorage.GetDataStorage(0, size);
         }
 
