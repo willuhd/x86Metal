@@ -1400,6 +1400,18 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             bool colorIsVector = isGather || !isShadow;
 
             SpvInstruction resultType = colorIsVector ? context.TypeVector(context.TypeFP32(), 4) : context.TypeFP32();
+            SpvInstruction fetchResultType = resultType;
+
+            if (declaration.IsInteger)
+            {
+                // FIX: Integer-flagged samplers are declared with a U32 image type
+                // (see DeclareSamplers), so OpImageFetch yields a U32 result. The IR
+                // result stays FP32 - convert the fetched value back to float below
+                // (uint -> float32 is exact for index-sized values). Non-fetch reads
+                // of integer textures are not expressible, so they fail fast here.
+                Debug.Assert(intCoords, "Integer-typed textures must be fetched with integer coordinates.");
+                fetchResultType = colorIsVector ? context.TypeVector(context.TypeU32(), 4) : context.TypeU32();
+            }
 
             if (intCoords)
             {
@@ -1412,37 +1424,43 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
 
             if (intCoords)
             {
-                result = context.ImageFetch(resultType, image, pCoords, operandsMask, operands);
+                result = context.ImageFetch(fetchResultType, image, pCoords, operandsMask, operands);
             }
             else if (isGather)
             {
                 if (isShadow)
                 {
-                    result = context.ImageDrefGather(resultType, image, pCoords, dRef, operandsMask, operands);
+                    result = context.ImageDrefGather(fetchResultType, image, pCoords, dRef, operandsMask, operands);
                 }
                 else
                 {
-                    result = context.ImageGather(resultType, image, pCoords, compIdx, operandsMask, operands);
+                    result = context.ImageGather(fetchResultType, image, pCoords, compIdx, operandsMask, operands);
                 }
             }
             else if (isShadow)
             {
                 if (hasLodLevel)
                 {
-                    result = context.ImageSampleDrefExplicitLod(resultType, image, pCoords, dRef, operandsMask, operands);
+                    result = context.ImageSampleDrefExplicitLod(fetchResultType, image, pCoords, dRef, operandsMask, operands);
                 }
                 else
                 {
-                    result = context.ImageSampleDrefImplicitLod(resultType, image, pCoords, dRef, operandsMask, operands);
+                    result = context.ImageSampleDrefImplicitLod(fetchResultType, image, pCoords, dRef, operandsMask, operands);
                 }
             }
             else if (hasDerivatives || hasLodLevel)
             {
-                result = context.ImageSampleExplicitLod(resultType, image, pCoords, operandsMask, operands);
+                result = context.ImageSampleExplicitLod(fetchResultType, image, pCoords, operandsMask, operands);
             }
             else
             {
-                result = context.ImageSampleImplicitLod(resultType, image, pCoords, operandsMask, operands);
+                result = context.ImageSampleImplicitLod(fetchResultType, image, pCoords, operandsMask, operands);
+            }
+
+            if (declaration.IsInteger)
+            {
+                // Convert the U32 fetch result back to the FP32 type the IR expects.
+                result = context.ConvertUToF(resultType, result);
             }
 
             AggregateType swizzledResultType = AggregateType.FP32;

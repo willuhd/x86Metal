@@ -175,8 +175,15 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
                         _ => throw new InvalidOperationException($"Invalid sampler type \"{sampler.Type & SamplerType.Mask}\"."),
                     };
 
+                    // FIX: Integer-flagged samplers (TextureUsageFlags.IntegerFormat,
+                    // e.g. vertex-as-compute ib_data/trb_data) must be declared with a
+                    // U32 component type. Their host texel buffers are R16Uint/R32Uint,
+                    // which Metal only allows reading as uint/ushort - reading them as
+                    // float aborts on dispatch ("...incompatible with the data type
+                    // (MTLDataTypeFloat)..."). GL/Vulkan tolerated it (R32Uint values
+                    // < 2^24 happen to round-trip as float, R16Uint reads garbage).
                     imageType = context.TypeImage(
-                        context.TypeFP32(),
+                        sampler.Flags.HasFlag(TextureUsageFlags.IntegerFormat) ? context.TypeU32() : context.TypeFP32(),
                         dim,
                         sampler.Type.HasFlag(SamplerType.Shadow),
                         sampler.Type.HasFlag(SamplerType.Array),
@@ -213,7 +220,8 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
                     sampledImageType,
                     sampledImagePointerType,
                     sampledImageVariable,
-                    sampler.ArrayLength != 1));
+                    sampler.ArrayLength != 1,
+                    sampler.Flags.HasFlag(TextureUsageFlags.IntegerFormat)));
                 context.SamplersTypes.Add(new(sampler.Set, sampler.Binding), sampler.Type);
 
                 context.Name(sampledImageVariable, sampler.Name);
