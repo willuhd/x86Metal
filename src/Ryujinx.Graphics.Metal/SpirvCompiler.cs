@@ -19,6 +19,7 @@ namespace Ryujinx.Graphics.Metal
         private const CompilerOption OptMslVersion = (CompilerOption)0x8000011;
         private const CompilerOption OptMslPlatform = (CompilerOption)0x800001F;
         private const CompilerOption OptMslArgumentBuffers = (CompilerOption)0x8000020;
+        private const CompilerOption OptMslTextureBufferNative = (CompilerOption)0x8000022;
         private const CompilerOption OptMslForceActiveArgumentBufferResources = (CompilerOption)0x8000032;
 
         // Shader compilation (SPIRV-Cross + Apple's metal compiler P/Invoke) is not safe to run
@@ -98,6 +99,21 @@ namespace Ryujinx.Graphics.Metal
                     // stable on this exact Intel hardware, so match that.
                     _cross.CompilerOptionsSetBool(options, OptMslArgumentBuffers, 0);
                     _cross.CompilerOptionsSetBool(options, OptMslForceActiveArgumentBufferResources, 0);
+                    // FIX: Without this option SPIRV-Cross EMULATES texel buffers
+                    // (Dim::Buffer images, e.g. vertex-as-compute ib_data/vb_data)
+                    // as plain `texture2d` + a 4096-wide spvTexelBufferCoord 2D
+                    // mapping. The Metal backend binds native texel-buffer
+                    // textures (MTLTextureTypeTextureBuffer) at those slots, and
+                    // Metal validation aborts on dispatch:
+                    // "Compute Function(kernelMain): incorrect type of texture
+                    // (MTLTextureTypeTextureBuffer) bound at texture binding at
+                    // index 0 (expect MTLTextureType2D) for ib_data[0]."
+                    // Native mode makes SPIRV-Cross emit `texture_buffer<T>`,
+                    // which Metal validates as MTLTextureTypeTextureBuffer - what
+                    // the backend binds - so content is preserved and the 4096
+                    // texel emulation limit disappears. Verified with the
+                    // test/tmp/msltest harness against the same C-API values.
+                    _cross.CompilerOptionsSetBool(options, OptMslTextureBufferNative, 1);
                     _cross.CompilerInstallCompilerOptions(compiler, options);
 
                     // The Metal backend looks up entry points named vertexMain/fragmentMain/kernelMain.
