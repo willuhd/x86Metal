@@ -58,7 +58,9 @@ namespace Ryujinx.Graphics.Metal
         // is declared float/half-typed, parsed from the same SPIRV-Cross MSL
         // output as *TextureTypes. Combined with the bound texture's pixel
         // format, EncoderStateManager.MatchTextureType substitutes the float
-        // dummy when a stencil-only format is bound to a float-typed slot.
+        // dummy when any integer-only format (Uint/Sint color formats and the
+        // stencil-only formats) is bound to a float-typed slot - see the FIX in
+        // EncoderStateManager.IsIntegerPixelFormat for the generalized case.
         public readonly Dictionary<uint, bool> VertexTextureIsFloat;
         public readonly Dictionary<uint, bool> FragmentTextureIsFloat;
         public readonly Dictionary<uint, bool> ComputeTextureIsFloat;
@@ -268,8 +270,14 @@ namespace Ryujinx.Graphics.Metal
         // only place the declared per-binding texture type exists in this
         // backend. If SamplerType is ever added to ResourceUsage, the maps could
         // be built from setUsages in MslBindingMap.Build and the regex removed.
+        // FIX: the native texel-buffer form SPIRV-Cross emits with
+        // OptMslTextureBufferNative is `texture_buffer<T>` - note the underscore.
+        // The earlier kind alternative `buffer` never matched `_buffer`, so texel-
+        // buffer slots were absent from *TextureTypes/*TextureIsFloat and the
+        // format/data-type substitution could not fire (Cars 3 cp_t_tcb_A R32Uint
+        // crash - the map miss left the integer texel buffer bound to the float slot).
         private static readonly Regex MslTextureDeclarationRegex = new(
-            @"texture(?<kind>2d_array|1d_array|2d_ms|cube_array|3d|2d|cube|1d)<(?<args>[^>]*)>\s*[A-Za-z_]\w*(?<array>\[\s*\d+\s*\])?\s*\[\[\s*texture\s*\(\s*(?<index>\d+)\s*\)\s*\]\]",
+            @"texture(?<kind>2d_array|1d_array|2d_ms|cube_array|3d|2d|cube|1d|_buffer)<(?<args>[^>]*)>\s*[A-Za-z_]\w*(?<array>\[\s*\d+\s*\])?\s*\[\[\s*texture\s*\(\s*(?<index>\d+)\s*\)\s*\]\]",
             RegexOptions.Compiled);
 
         private static Dictionary<uint, MTLTextureType> BuildTextureTypeMap(string msl)
@@ -278,12 +286,15 @@ namespace Ryujinx.Graphics.Metal
 
             foreach (Match match in MslTextureDeclarationRegex.Matches(msl))
             {
-                // Texel buffers declare as texture2d<T, access::read, texture_buffer>;
-                // the template argument (not the base kind) is what identifies them.
+                // Texel buffers declare as texture2d<T, access::read, texture_buffer>
+                // (non-native) or texture_buffer<T> (native, OptMslTextureBufferNative,
+                // see SpirvCompiler.cs) - either the template argument or the kind
+                // identifies them.
                 MTLTextureType type = match.Groups["args"].Value.Contains("texture_buffer", StringComparison.Ordinal)
                     ? MTLTextureType.TextureBuffer
                     : match.Groups["kind"].Value switch
                     {
+                        "_buffer" => MTLTextureType.TextureBuffer,
                         "1d" => MTLTextureType.Type1D,
                         "1d_array" => MTLTextureType.Type1DArray,
                         "2d" => MTLTextureType.Type2D,

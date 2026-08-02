@@ -44,6 +44,9 @@ namespace Ryujinx.Graphics.Metal
         internal MTLTexture DummyTexture1DArray { get; private set; }
         internal MTLTexture DummyTexture2DArray { get; private set; }
         internal MTLTexture DummyTextureCubeArray { get; private set; }
+        internal MTLTexture DummyBufferFloat { get; private set; }
+        internal MTLTexture DummyBufferUint { get; private set; }
+        private MTLBuffer _dummyBufferStorage;
         internal MTLSamplerState DummySampler { get; private set; }
 
         public Pipeline(MTLDevice device, MetalRenderer renderer)
@@ -146,6 +149,43 @@ namespace Ryujinx.Graphics.Metal
                 ArrayLength = 6,
             };
             DummyTextureCubeArray = _device.NewTexture(texDescCubeArray);
+
+            // FIX: Metal validation also hard-asserts texel-buffer
+            // (MTLTextureTypeTextureBuffer) pixel format vs the declared MSL element
+            // type, e.g. Cars 3 crash "The pixel format (MTLPixelFormatR32Uint) of
+            // the texture bound at index 0 is incompatible with the data type
+            // (MTLDataTypeFloat) of the texture parameter (cp_t_tcb_A [[texture(0)]])"
+            // where slot 0 is a texture_buffer<float> texel buffer receiving an
+            // R32Uint texel buffer. The 2D dummies above cannot be substituted there
+            // (Metal would assert the MTLTextureType instead), so these are 1-texel
+            // texel-buffer placeholders: R32Float for float-declared slots, R32Uint
+            // for integer-declared slots, both viewed over the same 256-byte backing
+            // buffer. The view's storage mode must match the buffer's Shared mode
+            // (MTLDebugBuffer assert "resourceOptions (0x10) must match backing
+            // buffer resource options (0x0)", see TextureBuffer.cs).
+            _dummyBufferStorage = _device.NewBuffer(256, MTLResourceOptions.ResourceStorageModeShared);
+
+            using MTLTextureDescriptor texDescBufferFloat = new()
+            {
+                PixelFormat = MTLPixelFormat.R32Float,
+                Usage = MTLTextureUsage.ShaderRead,
+                TextureType = MTLTextureType.TextureBuffer,
+                Width = 1,
+                Height = 1,
+                StorageMode = MTLStorageMode.Shared,
+            };
+            DummyBufferFloat = _dummyBufferStorage.NewTexture(texDescBufferFloat, 0, 256);
+
+            using MTLTextureDescriptor texDescBufferUint = new()
+            {
+                PixelFormat = MTLPixelFormat.R32Uint,
+                Usage = MTLTextureUsage.ShaderRead,
+                TextureType = MTLTextureType.TextureBuffer,
+                Width = 1,
+                Height = 1,
+                StorageMode = MTLStorageMode.Shared,
+            };
+            DummyBufferUint = _dummyBufferStorage.NewTexture(texDescBufferUint, 0, 256);
 
             using MTLSamplerDescriptor sampDesc = new()
             {
@@ -1016,6 +1056,9 @@ namespace Ryujinx.Graphics.Metal
             DummyTexture1DArray.Dispose();
             DummyTexture2DArray.Dispose();
             DummyTextureCubeArray.Dispose();
+            DummyBufferFloat.Dispose();
+            DummyBufferUint.Dispose();
+            _dummyBufferStorage.Dispose();
             DummySampler.Dispose();
             _encoderStateManager.Dispose();
         }

@@ -18,6 +18,16 @@ namespace Ryujinx.Graphics.Metal
         private Auto<DisposableBuffer> _buffer;
         private bool _storageDirty = true;
 
+        // Lazily-created bit-reinterpreted view (e.g. R32Float view of an R32Uint texel
+        // buffer) used when a float-declared shader slot receives an integer-format
+        // texel buffer. The view's lifetime is tied to THIS TextureBuffer (disposed in
+        // Release, invalidated when storage is rebuilt), so it can never outlive the
+        // backing buffer - a global view cache kept views referencing buffers that were
+        // marked purgeable-Empty at disposal, tripping Metal's commit-time assert
+        // "is in volatile or empty purgeable state at commit" (Cars 3 intro scene).
+        private MTLTexture _reinterpretView;
+        private MTLPixelFormat _reinterpretViewFormat = MTLPixelFormat.Invalid;
+
         public TextureBuffer(MTLDevice device, MetalRenderer renderer, Pipeline pipeline, TextureCreateInfo info) : base(device, renderer, pipeline, info)
         {
             MTLPixelFormat pixelFormat = FormatTable.GetFormat(Info.Format);
@@ -78,6 +88,8 @@ namespace Ryujinx.Graphics.Metal
                 return;
             }
 
+            InvalidateReinterpretedView();
+
             if (MtlTexture != IntPtr.Zero)
             {
                 MtlTexture.Dispose();
@@ -104,6 +116,53 @@ namespace Ryujinx.Graphics.Metal
             }
 
             _storageDirty = false;
+        }
+
+        // FIX: Returns a cached texel-buffer view over this texture's backing buffer
+        // with the requested pixel format (e.g. R32Float view of an R32Uint texel
+        // buffer, so a float-declared shader slot reads the integer buffer's bits as
+        // float - exactly what Metal does without validation, and what the guest's
+        // float sampler expects). The view aliases the same buffer (no copy) and stays
+        // current with its data. Same bytes-per-texel formats keep the texel layout
+        // identical (R32Uint <-> R32Float, R16Uint <-> R16Float, R8Uint <-> R8Unorm).
+        public MTLTexture GetReinterpretedView(MTLPixelFormat format)
+        {
+            if (_reinterpretViewFormat == format && _reinterpretView != IntPtr.Zero)
+            {
+                return _reinterpretView;
+            }
+
+            if (_reinterpretView != IntPtr.Zero)
+            {
+                _reinterpretView.Dispose();
+            }
+
+            using MTLTextureDescriptor descriptor = new()
+            {
+                PixelFormat = format,
+                Usage = MTLTextureUsage.ShaderRead,
+                TextureType = MTLTextureType.TextureBuffer,
+                Width = (ulong)Math.Max(1, _size / Info.BytesPerPixel),
+                Height = 1,
+                // Must match the backing buffer's storage mode (Shared), see the ctor FIX.
+                StorageMode = MTLStorageMode.Shared,
+            };
+
+            DisposableBuffer buffer = _buffer.Get(Pipeline.Cbs, _offset, _size, false);
+            _reinterpretView = buffer.Value.NewTexture(descriptor, (ulong)_offset, (ulong)((_size + 255) & ~255));
+            _reinterpretViewFormat = format;
+            return _reinterpretView;
+        }
+
+        private void InvalidateReinterpretedView()
+        {
+            if (_reinterpretView != IntPtr.Zero)
+            {
+                _reinterpretView.Dispose();
+                _reinterpretView = default;
+            }
+
+            _reinterpretViewFormat = MTLPixelFormat.Invalid;
         }
 
         public void CopyTo(ITexture destination, int firstLayer, int firstLevel)
@@ -167,6 +226,8 @@ namespace Ryujinx.Graphics.Metal
                 return;
             }
 
+            InvalidateReinterpretedView();
+
             _bufferHandle = buffer.Handle;
             _offset = buffer.Offset;
             _size = buffer.Size;
@@ -178,6 +239,7 @@ namespace Ryujinx.Graphics.Metal
 
         public override void Release()
         {
+            InvalidateReinterpretedView();
             _descriptor.Dispose();
 
             base.Release();

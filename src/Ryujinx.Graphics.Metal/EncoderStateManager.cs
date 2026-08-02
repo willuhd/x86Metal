@@ -1401,6 +1401,20 @@ namespace Ryujinx.Graphics.Metal
         // float texture and a matching dummy exists, otherwise the original is
         // kept.
         //
+        // FIX: The stencil-only formats above are just the first members of the
+        // broader Metal rule that an integer-typed pixel format may only be
+        // sampled with an integer MSL element type, e.g. the later Cars 3 crash
+        // "The pixel format (MTLPixelFormatR32Uint) of the texture bound at
+        // index 0 is incompatible with the data type (MTLDataTypeFloat) of the
+        // texture parameter (cp_t_tcb_A [[texture(0)]]). MTLPixelFormatR32Uint
+        // is compatible with the data type(s) (uint, ushort)." Bindless pool
+        // slots legally hold integer-format textures (guest TIC R32_UINT) while
+        // the translated shader fetches them as float - GL/Vulkan tolerate this
+        // (black/undefined data, no crash), Metal aborts at dispatch. So the
+        // substitution below is generalized from the three stencil-only formats
+        // to every integer-only format (Uint/Sint color formats + stencil).
+        // Depth formats are float-compatible and deliberately NOT substituted.
+        //
         // ALT: WebGPU (gpuweb#1198) resolves stencil sampling by binding the
         // stencil aspect as a "uint" binding and sampling texture2d<u32> in the
         // shader - i.e. the fully-correct fix is upstream (shader typed uint +
@@ -1428,7 +1442,7 @@ namespace Ryujinx.Graphics.Metal
             if (expectedIsFloat != null &&
                 expectedIsFloat.TryGetValue((uint)mslIndex, out bool isFloat) &&
                 isFloat &&
-                IsStencilOnlyPixelFormat(mtlTexture.PixelFormat))
+                IsIntegerPixelFormat(mtlTexture.PixelFormat))
             {
                 MTLTexture? dummy = _pipeline.DummyForType(mtlTexture.TextureType);
                 if (dummy != null)
@@ -1440,11 +1454,123 @@ namespace Ryujinx.Graphics.Metal
             return mtlTexture;
         }
 
-        private static bool IsStencilOnlyPixelFormat(MTLPixelFormat format)
+        // FIX: Metal validation hard-asserts texel-buffer pixel format vs declared
+        // MSL element type, e.g. Cars 3 crash "The pixel format
+        // (MTLPixelFormatR32Uint) of the texture bound at index 0 is incompatible
+        // with the data type (MTLDataTypeFloat) of the texture parameter
+        // (cp_t_tcb_A [[texture(0)]]). MTLPixelFormatR32Uint is compatible with
+        // the data type(s) (uint, ushort)." Slot 0 is a texture_buffer<float>
+        // texel buffer receiving an R32Uint texel buffer - bindless pool slots
+        // legally hold texel buffers of mixed formats (Metal aborts at dispatch; the
+        // guest data is actually float bits in a R32_UINT-typed buffer). The
+        // BufferTexture bind paths previously skipped MatchTextureType entirely
+        // because a 2D dummy would itself assert the MTLTextureType; on mismatch we
+        // bind a same-width bit-reinterpreted view of the SAME backing buffer
+        // (TextureBuffer.GetReinterpretedView - e.g. R32Float view of an R32Uint
+        // texel buffer), which passes validation AND reads the data as the guest's
+        // float sampler expects. The 1-texel dummy is only a fallback when no
+        // same-width view exists (Pipeline.DummyBufferFloat/Uint).
+        private readonly MTLTexture MatchBufferTextureType(MTLTexture mtlTexture, TextureBuffer source, ulong mslIndex, Dictionary<uint, bool> expectedIsFloat)
         {
-            return format is MTLPixelFormat.X32Stencil8
-                or MTLPixelFormat.X24Stencil8
-                or MTLPixelFormat.Stencil8;
+            if (expectedIsFloat != null &&
+                expectedIsFloat.TryGetValue((uint)mslIndex, out bool isFloat))
+            {
+                bool intFormat = IsIntegerPixelFormat(mtlTexture.PixelFormat);
+                if (isFloat && intFormat)
+                {
+                    MTLPixelFormat? viewFormat = GetFloatViewFormat(mtlTexture.PixelFormat);
+                    if (source != null && viewFormat.HasValue)
+                    {
+                        MTLTexture floatView = source.GetReinterpretedView(viewFormat.Value);
+                        if (floatView != IntPtr.Zero)
+                        {
+                            return floatView;
+                        }
+                    }
+
+                    return _pipeline.DummyBufferFloat;
+                }
+
+                if (!isFloat && !intFormat)
+                {
+                    // Reverse direction: float-format texel buffer on an integer-declared slot.
+                    MTLPixelFormat? viewFormat = GetIntegerViewFormat(mtlTexture.PixelFormat);
+                    if (source != null && viewFormat.HasValue)
+                    {
+                        MTLTexture uintView = source.GetReinterpretedView(viewFormat.Value);
+                        if (uintView != IntPtr.Zero)
+                        {
+                            return uintView;
+                        }
+                    }
+
+                    return _pipeline.DummyBufferUint;
+                }
+            }
+
+            return mtlTexture;
+        }
+
+        // Maps an integer pixel format to the same-width float-family format for the
+        // reinterpreted view (R32Uint/R32Sint -> R32Float, R16Uint/R16Sint -> R16Float,
+        // R8Uint/R8Sint -> R8Unorm, and the RG/RGBA variants). null when no same-width
+        // float-family format exists.
+        private static MTLPixelFormat? GetFloatViewFormat(MTLPixelFormat format)
+        {
+            return format switch
+            {
+                MTLPixelFormat.R8Uint or MTLPixelFormat.R8Sint => MTLPixelFormat.R8Unorm,
+                MTLPixelFormat.R16Uint or MTLPixelFormat.R16Sint => MTLPixelFormat.R16Float,
+                MTLPixelFormat.R32Uint or MTLPixelFormat.R32Sint => MTLPixelFormat.R32Float,
+                MTLPixelFormat.RG8Uint or MTLPixelFormat.RG8Sint => MTLPixelFormat.RG8Unorm,
+                MTLPixelFormat.RG16Uint or MTLPixelFormat.RG16Sint => MTLPixelFormat.RG16Float,
+                MTLPixelFormat.RG32Uint or MTLPixelFormat.RG32Sint => MTLPixelFormat.RG32Float,
+                MTLPixelFormat.RGBA8Uint or MTLPixelFormat.RGBA8Sint => MTLPixelFormat.RGBA8Unorm,
+                MTLPixelFormat.RGBA16Uint or MTLPixelFormat.RGBA16Sint => MTLPixelFormat.RGBA16Float,
+                MTLPixelFormat.RGBA32Uint or MTLPixelFormat.RGBA32Sint => MTLPixelFormat.RGBA32Float,
+                _ => null,
+            };
+        }
+
+        // Reverse of GetFloatViewFormat: float-family format to the same-width integer
+        // format for a uint-declared slot (R32Float -> R32Uint, etc.).
+        private static MTLPixelFormat? GetIntegerViewFormat(MTLPixelFormat format)
+        {
+            return format switch
+            {
+                MTLPixelFormat.R8Unorm => MTLPixelFormat.R8Uint,
+                MTLPixelFormat.R16Float => MTLPixelFormat.R16Uint,
+                MTLPixelFormat.R32Float => MTLPixelFormat.R32Uint,
+                MTLPixelFormat.RG8Unorm => MTLPixelFormat.RG8Uint,
+                MTLPixelFormat.RG16Float => MTLPixelFormat.RG16Uint,
+                MTLPixelFormat.RG32Float => MTLPixelFormat.RG32Uint,
+                MTLPixelFormat.RGBA8Unorm => MTLPixelFormat.RGBA8Uint,
+                MTLPixelFormat.RGBA16Float => MTLPixelFormat.RGBA16Uint,
+                MTLPixelFormat.RGBA32Float => MTLPixelFormat.RGBA32Uint,
+                _ => null,
+            };
+        }
+
+        // FIX: True when the pixel format is integer-only, i.e. Metal only lets
+        // it be sampled with integer MSL element types (uint/ushort for Uint and
+        // stencil formats, int/short for Sint formats). When such a format is
+        // bound to a float-typed [[texture(N)]] slot, MatchTextureType must
+        // substitute the float dummy - see the FIX above for the crash and
+        // reasoning. Everything else (Unorm/Snorm/Float/depth/sRGB/packed/
+        // compressed) is float-compatible and kept as-is.
+        private static bool IsIntegerPixelFormat(MTLPixelFormat format)
+        {
+            return format is MTLPixelFormat.R8Uint or MTLPixelFormat.R8Sint
+                or MTLPixelFormat.R16Uint or MTLPixelFormat.R16Sint
+                or MTLPixelFormat.R32Uint or MTLPixelFormat.R32Sint
+                or MTLPixelFormat.RG8Uint or MTLPixelFormat.RG8Sint
+                or MTLPixelFormat.RG16Uint or MTLPixelFormat.RG16Sint
+                or MTLPixelFormat.RG32Uint or MTLPixelFormat.RG32Sint
+                or MTLPixelFormat.RGBA8Uint or MTLPixelFormat.RGBA8Sint
+                or MTLPixelFormat.RGBA16Uint or MTLPixelFormat.RGBA16Sint
+                or MTLPixelFormat.RGBA32Uint or MTLPixelFormat.RGBA32Sint
+                or MTLPixelFormat.RGB10A2Uint
+                or MTLPixelFormat.Stencil8 or MTLPixelFormat.X24Stencil8 or MTLPixelFormat.X32Stencil8;
         }
 
         private readonly (IntPtr nativePtr, int offset) AddressForBuffer(ref BufferRef buffer)
@@ -1668,27 +1794,27 @@ namespace Ryujinx.Graphics.Metal
                                 // bound. Null guest bindings get the 1x1 dummy (same as compute).
                                 MTLTexture mtlTexture = nativePtr != IntPtr.Zero
                                     ? new MTLTexture(nativePtr)
-                                    : _pipeline.DummyTexture;
+                                    : (segment.Type == ResourceType.BufferTexture ? _pipeline.DummyBufferFloat : _pipeline.DummyTexture);
                                 MTLRenderStages renderStages = 0;
 
-                                // Texel buffers declare as texture2d<T, access::read, texture_buffer>
-                                // in MSL, so they must not be type-matched against the 2D dummy.
-                                bool canMatchType = segment.Type != ResourceType.BufferTexture;
+                                // Texel buffers need their own type-matched dummy (a 2D dummy
+                                // would assert the MTLTextureType), see MatchBufferTextureType.
+                                bool isBufferTexture = segment.Type == ResourceType.BufferTexture;
 
                                     if (inVertex)
                                     {
-                                        MTLTexture matched = canMatchType
-                                        ? MatchTextureType(mtlTexture, vIdx.Texture, program.VertexTextureTypes, program.VertexTextureIsFloat)
-                                        : mtlTexture;
+                                        MTLTexture matched = isBufferTexture
+                                            ? MatchBufferTextureType(mtlTexture, tex.Storage as TextureBuffer, vIdx.Texture, program.VertexTextureIsFloat)
+                                            : MatchTextureType(mtlTexture, vIdx.Texture, program.VertexTextureTypes, program.VertexTextureIsFloat);
                                         bindings.VertexTextures.Add(new TextureResource(matched, vIdx.Texture));
                                         renderStages |= MTLRenderStages.RenderStageVertex;
                                     }
 
                                     if (inFragment)
                                     {
-                                        MTLTexture matched = canMatchType
-                                        ? MatchTextureType(mtlTexture, fIdx.Texture, program.FragmentTextureTypes, program.FragmentTextureIsFloat)
-                                        : mtlTexture;
+                                        MTLTexture matched = isBufferTexture
+                                            ? MatchBufferTextureType(mtlTexture, tex.Storage as TextureBuffer, fIdx.Texture, program.FragmentTextureIsFloat)
+                                            : MatchTextureType(mtlTexture, fIdx.Texture, program.FragmentTextureTypes, program.FragmentTextureIsFloat);
                                         bindings.FragmentTextures.Add(new TextureResource(matched, fIdx.Texture));
                                         renderStages |= MTLRenderStages.RenderStageFragment;
                                     }
@@ -1801,18 +1927,18 @@ namespace Ryujinx.Graphics.Metal
 
                                     MTLTexture mtlTexture = nativePtr != IntPtr.Zero
                                         ? new MTLTexture(nativePtr)
-                                        : _pipeline.DummyTexture;
+                                        : _pipeline.DummyBufferFloat;
                                     MTLRenderStages renderStages = 0;
 
                                     if (inVertex)
                                     {
-                                        bindings.VertexTextures.Add(new TextureResource(mtlTexture, vIdx.Texture + (ulong)i));
+                                        bindings.VertexTextures.Add(new TextureResource(MatchBufferTextureType(mtlTexture, bufferTexture, vIdx.Texture + (ulong)i, program.VertexTextureIsFloat), vIdx.Texture + (ulong)i));
                                         renderStages |= MTLRenderStages.RenderStageVertex;
                                     }
 
                                     if (inFragment)
                                     {
-                                        bindings.FragmentTextures.Add(new TextureResource(mtlTexture, fIdx.Texture + (ulong)i));
+                                        bindings.FragmentTextures.Add(new TextureResource(MatchBufferTextureType(mtlTexture, bufferTexture, fIdx.Texture + (ulong)i, program.FragmentTextureIsFloat), fIdx.Texture + (ulong)i));
                                         renderStages |= MTLRenderStages.RenderStageFragment;
                                     }
 
@@ -2009,18 +2135,18 @@ namespace Ryujinx.Graphics.Metal
                                 IntPtr nativePtr = AddressForTexture(ref tex);
                                 bool inMap = program.BindingMap.Compute.TryGetValue(((int)setIndex, index), out MslIndex mIdx);
 
-                                // Texel buffers declare as texture2d<T, access::read, texture_buffer>
-                                // in MSL, so they must not be type-matched against the 2D dummy.
-                                bool canMatchType = segment.Type != ResourceType.BufferTexture;
+                                // Texel buffers need their own type-matched dummy (a 2D dummy
+                                // would assert the MTLTextureType), see MatchBufferTextureType.
+                                bool isBufferTexture = segment.Type == ResourceType.BufferTexture;
 
                                 if (nativePtr != IntPtr.Zero)
                                 {
                                     MTLTexture mtlTexture = new MTLTexture(nativePtr);
                                     if (inMap)
                                     {
-                                        MTLTexture matched = canMatchType
-                                            ? MatchTextureType(mtlTexture, mIdx.Texture, program.ComputeTextureTypes, program.ComputeTextureIsFloat)
-                                            : mtlTexture;
+                                        MTLTexture matched = isBufferTexture
+                                            ? MatchBufferTextureType(mtlTexture, tex.Storage as TextureBuffer, mIdx.Texture, program.ComputeTextureIsFloat)
+                                            : MatchTextureType(mtlTexture, mIdx.Texture, program.ComputeTextureTypes, program.ComputeTextureIsFloat);
                                         bindings.Textures.Add(new TextureResource(matched, mIdx.Texture));
                                     }
                                     AddResource(nativePtr, MTLResourceUsage.Read, in bindings);
@@ -2035,9 +2161,9 @@ namespace Ryujinx.Graphics.Metal
                                 }
                                 else if (inMap)
                                 {
-                                    MTLTexture matched = canMatchType
-                                        ? MatchTextureType(_pipeline.DummyTexture, mIdx.Texture, program.ComputeTextureTypes, program.ComputeTextureIsFloat)
-                                        : _pipeline.DummyTexture;
+                                    MTLTexture matched = isBufferTexture
+                                        ? MatchBufferTextureType(_pipeline.DummyBufferFloat, null, mIdx.Texture, program.ComputeTextureIsFloat)
+                                        : MatchTextureType(_pipeline.DummyTexture, mIdx.Texture, program.ComputeTextureTypes, program.ComputeTextureIsFloat);
                                     bindings.Textures.Add(new TextureResource(matched, mIdx.Texture));
                                     if (segment.Type == ResourceType.TextureAndSampler)
                                     {
@@ -2109,13 +2235,13 @@ namespace Ryujinx.Graphics.Metal
                                         MTLTexture mtlTexture = new MTLTexture(nativePtr);
                                         if (inMap)
                                         {
-                                            bindings.Textures.Add(new TextureResource(mtlTexture, mIdx.Texture + (ulong)i));
+                                            bindings.Textures.Add(new TextureResource(MatchBufferTextureType(mtlTexture, bufferTexture, mIdx.Texture + (ulong)i, program.ComputeTextureIsFloat), mIdx.Texture + (ulong)i));
                                         }
                                         AddResource(nativePtr, MTLResourceUsage.Read, in bindings);
                                     }
                                     else if (inMap)
                                     {
-                                        bindings.Textures.Add(new TextureResource(_pipeline.DummyTexture, mIdx.Texture + (ulong)i));
+                                        bindings.Textures.Add(new TextureResource(MatchBufferTextureType(_pipeline.DummyBufferFloat, null, mIdx.Texture + (ulong)i, program.ComputeTextureIsFloat), mIdx.Texture + (ulong)i));
                                     }
                                 }
                             }
