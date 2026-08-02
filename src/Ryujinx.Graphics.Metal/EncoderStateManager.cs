@@ -148,19 +148,34 @@ namespace Ryujinx.Graphics.Metal
 
             if (_currentState.DepthStencil != null)
             {
-                switch (_currentState.DepthStencil.GetHandle().PixelFormat)
+                // FIX: Metal validation aborts at renderCommandEncoderWithDescriptor:
+                // "Texture at depthAttachment has usage (0x11) which doesn't specify
+                // MTLTextureUsageRenderTarget (0x04)". Depth-stencil textures get a
+                // forced non-identity swizzle in the GPU layer (TexturePool forces
+                // R=G=B=Red, A=One/Red for IsDepthOrStencil formats), so the Metal
+                // backend's Texture holds a SWIZZLE VIEW (usage 0x11 =
+                // ShaderRead|PixelFormatView). Apple docs: a swizzled texture view
+                // cannot be used as a render target, and Metal's debug layer asserts
+                // it here. Color attachments already bind the identity handle
+                // (_identitySwizzleHandle via PopulateRenderPassAttachment); the
+                // depth/stencil path must do the same. The identity handle is the
+                // full-usage texture (ShaderRead|ShaderWrite|RenderTarget|
+                // PixelFormatView), so binding it as depth/stencil attachment
+                // validates. The swizzle view is still used for shader sampling via
+                // GetHandle() elsewhere, which is its intended (read-only) role.
+                switch (_currentState.DepthStencil.GetIdentityHandle().PixelFormat)
                 {
                     // Depth Only Attachment
                     case MTLPixelFormat.Depth16Unorm:
                     case MTLPixelFormat.Depth32Float:
-                        depthAttachment.Texture = _currentState.DepthStencil.GetHandle();
+                        depthAttachment.Texture = _currentState.DepthStencil.GetIdentityHandle();
                         depthAttachment.LoadAction = MTLLoadAction.Load;
                         depthAttachment.StoreAction = MTLStoreAction.Store;
                         break;
 
                     // Stencil Only Attachment
                     case MTLPixelFormat.Stencil8:
-                        stencilAttachment.Texture = _currentState.DepthStencil.GetHandle();
+                        stencilAttachment.Texture = _currentState.DepthStencil.GetIdentityHandle();
                         stencilAttachment.LoadAction = MTLLoadAction.Load;
                         stencilAttachment.StoreAction = MTLStoreAction.Store;
                         break;
@@ -168,16 +183,16 @@ namespace Ryujinx.Graphics.Metal
                     // Combined Attachment
                     case MTLPixelFormat.Depth24UnormStencil8:
                     case MTLPixelFormat.Depth32FloatStencil8:
-                        depthAttachment.Texture = _currentState.DepthStencil.GetHandle();
+                        depthAttachment.Texture = _currentState.DepthStencil.GetIdentityHandle();
                         depthAttachment.LoadAction = MTLLoadAction.Load;
                         depthAttachment.StoreAction = MTLStoreAction.Store;
 
-                        stencilAttachment.Texture = _currentState.DepthStencil.GetHandle();
+                        stencilAttachment.Texture = _currentState.DepthStencil.GetIdentityHandle();
                         stencilAttachment.LoadAction = MTLLoadAction.Load;
                         stencilAttachment.StoreAction = MTLStoreAction.Store;
                         break;
                     default:
-                        Logger.Error?.PrintMsg(LogClass.Gpu, $"Unsupported Depth/Stencil Format: {_currentState.DepthStencil.GetHandle().PixelFormat}!");
+                        Logger.Error?.PrintMsg(LogClass.Gpu, $"Unsupported Depth/Stencil Format: {_currentState.DepthStencil.GetIdentityHandle().PixelFormat}!");
                         break;
                 }
             }
