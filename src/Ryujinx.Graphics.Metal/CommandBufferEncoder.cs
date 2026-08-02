@@ -115,14 +115,24 @@ class CommandBufferEncoder
             {
                 case EncoderType.Blit:
                     BlitEncoder.EndEncoding();
+                    // FIX: Massive leak - the encoder ObjC objects were never released.
+                    // Every render/blit/compute pass kept its MTLRenderCommandEncoder (and
+                    // the debug wrapper's retained resources) alive forever: 85,940
+                    // MTLDebugRenderCommandEncoder = 7.4GB in a 12-minute Monopoly session
+                    // (found via `heap <pid>`). The SharpMetal wrappers are structs, so
+                    // dropping them after EndEncoding does not objc_release; Dispose must
+                    // be called explicitly. Metal keeps what it needs for execution.
+                    BlitEncoder.Dispose();
                     CurrentEncoder = null;
                     break;
                 case EncoderType.Compute:
                     ComputeEncoder.EndEncoding();
+                    ComputeEncoder.Dispose();
                     CurrentEncoder = null;
                     break;
                 case EncoderType.Render:
                     RenderEncoder.EndEncoding();
+                    RenderEncoder.Dispose();
                     CurrentEncoder = null;
                     break;
                 default:

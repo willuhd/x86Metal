@@ -261,6 +261,9 @@ namespace Ryujinx.Graphics.Metal
             {
                 holder.Dispose();
                 _buffers.Remove((int)Unsafe.As<BufferHandle, ulong>(ref handle));
+                // Keep BufferCount in sync when a buffer is deleted - it was previously
+                // monotonic (only ever incremented), which made it useless as a live count.
+                BufferCount--;
             }
         }
 
