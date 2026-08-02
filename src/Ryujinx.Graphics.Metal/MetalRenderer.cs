@@ -230,11 +230,18 @@ namespace Ryujinx.Graphics.Metal
                 supports3DTextureCompression: true,
                 supportsBgraFormat: true,
                 supportsR4G4Format: false,
-                supportsR4G4B4A4Format: true,
+                // FIX: Crash "MTLTextureDescriptor has invalid pixelFormat (40)" at texture
+                // creation (Monopoly gameplay) - this Intel KBL driver rejects ALL 16-bit
+                // packed formats (probed: B5G6R5Unorm is invalid even read-only), but these
+                // flags were reported true, so the GPU layer skipped its 565/5551/4444 to
+                // RGBA8 conversion (PixelConverter) and the backend received MTL format 40.
+                // Reporting them unsupported routes the guest data + format through the
+                // existing host-compatible conversion (same mechanism as ASTC/BC above).
+                supportsR4G4B4A4Format: false,
                 supportsScaledVertexFormats: false,
                 supportsSnormBufferTextureFormat: true,
                 supportsSparseBuffer: false,
-                supports5BitComponentFormat: true,
+                supports5BitComponentFormat: false,
                 supportsBlendEquationAdvanced: false,
                 supportsFragmentShaderInterlock: true,
                 supportsFragmentShaderOrderingIntel: false,
