@@ -1367,7 +1367,37 @@ namespace Ryujinx.Graphics.Metal
         // the GPU-layer bind manager (only for non-3D targets where native views
         // exist, e.g. 2D<->2DArray, cube<->cubeArray) and keep the dummy for the
         // 3D->2D family, where the view path is unrepresentable on Metal.
-        private readonly MTLTexture MatchTextureType(MTLTexture mtlTexture, ulong mslIndex, Dictionary<uint, MTLTextureType> expectedTypes)
+        // FIX: Metal validation hard-asserts the bound texture's pixel format is
+        // compatible with the shader's declared MSL data type for that binding,
+        // e.g. Cars 3 crash "The pixel format (MTLPixelFormatX32_Stencil8) of
+        // the texture bound at index 2 is incompatible with the data type
+        // (MTLDataTypeFloat) of the texture parameter (fp_t_tcb_14
+        // [[texture(0)]]). MTLPixelFormatX32_Stencil8 is compatible with the
+        // data type(s) (uint, ushort)." The guest legally samples a stencil-only
+        // view of a D32S8 depth-stencil buffer as a regular float texture, but
+        // Metal only allows reading stencil-only formats (X32_Stencil8 /
+        // X24_Stencil8 / Stencil8) as uint/ushort - Apple docs: the stencil view
+        // "operates as a R8Uint texture". GL/Vulkan tolerate this (undefined
+        // data, no crash), so on mismatch substitute the 1x1 dummy of the
+        // declared type - same approach as the MTLTextureType check above and
+        // Blender's MTLContext "bind a dummy texture to ensure correct API
+        // usage". The declared data type comes from parsing the MSL
+        // (Program.*TextureIsFloat). Only substituted when the shader expects a
+        // float texture and a matching dummy exists, otherwise the original is
+        // kept.
+        //
+        // ALT: WebGPU (gpuweb#1198) resolves stencil sampling by binding the
+        // stencil aspect as a "uint" binding and sampling texture2d<u32> in the
+        // shader - i.e. the fully-correct fix is upstream (shader typed uint +
+        // in-shader conversion). Rejected here: (1) for bindless textures the
+        // format is unknown at shader compile time, so the shared translator
+        // cannot know a slot holds stencil; (2) a stencil->float color copy kept
+        // in sync would need a blit encoder and cache invalidation, same
+        // drawbacks as the GetTargetTexture ALT above, plus cross-backend
+        // plumbing. To adopt later: emit texture2d<uint> for stencil bindings
+        // from the GPU layer and convert in-shader, or maintain a float copy of
+        // the stencil plane on the host.
+        private readonly MTLTexture MatchTextureType(MTLTexture mtlTexture, ulong mslIndex, Dictionary<uint, MTLTextureType> expectedTypes, Dictionary<uint, bool> expectedIsFloat)
         {
             if (expectedTypes != null &&
                 expectedTypes.TryGetValue((uint)mslIndex, out MTLTextureType expected) &&
@@ -1380,7 +1410,26 @@ namespace Ryujinx.Graphics.Metal
                 }
             }
 
+            if (expectedIsFloat != null &&
+                expectedIsFloat.TryGetValue((uint)mslIndex, out bool isFloat) &&
+                isFloat &&
+                IsStencilOnlyPixelFormat(mtlTexture.PixelFormat))
+            {
+                MTLTexture? dummy = _pipeline.DummyForType(mtlTexture.TextureType);
+                if (dummy != null)
+                {
+                    return dummy.Value;
+                }
+            }
+
             return mtlTexture;
+        }
+
+        private static bool IsStencilOnlyPixelFormat(MTLPixelFormat format)
+        {
+            return format is MTLPixelFormat.X32Stencil8
+                or MTLPixelFormat.X24Stencil8
+                or MTLPixelFormat.Stencil8;
         }
 
         private readonly (IntPtr nativePtr, int offset) AddressForBuffer(ref BufferRef buffer)
@@ -1611,23 +1660,23 @@ namespace Ryujinx.Graphics.Metal
                                 // in MSL, so they must not be type-matched against the 2D dummy.
                                 bool canMatchType = segment.Type != ResourceType.BufferTexture;
 
-                                if (inVertex)
-                                {
-                                    MTLTexture matched = canMatchType
-                                        ? MatchTextureType(mtlTexture, vIdx.Texture, program.VertexTextureTypes)
+                                    if (inVertex)
+                                    {
+                                        MTLTexture matched = canMatchType
+                                        ? MatchTextureType(mtlTexture, vIdx.Texture, program.VertexTextureTypes, program.VertexTextureIsFloat)
                                         : mtlTexture;
-                                    bindings.VertexTextures.Add(new TextureResource(matched, vIdx.Texture));
-                                    renderStages |= MTLRenderStages.RenderStageVertex;
-                                }
+                                        bindings.VertexTextures.Add(new TextureResource(matched, vIdx.Texture));
+                                        renderStages |= MTLRenderStages.RenderStageVertex;
+                                    }
 
-                                if (inFragment)
-                                {
-                                    MTLTexture matched = canMatchType
-                                        ? MatchTextureType(mtlTexture, fIdx.Texture, program.FragmentTextureTypes)
+                                    if (inFragment)
+                                    {
+                                        MTLTexture matched = canMatchType
+                                        ? MatchTextureType(mtlTexture, fIdx.Texture, program.FragmentTextureTypes, program.FragmentTextureIsFloat)
                                         : mtlTexture;
-                                    bindings.FragmentTextures.Add(new TextureResource(matched, fIdx.Texture));
-                                    renderStages |= MTLRenderStages.RenderStageFragment;
-                                }
+                                        bindings.FragmentTextures.Add(new TextureResource(matched, fIdx.Texture));
+                                        renderStages |= MTLRenderStages.RenderStageFragment;
+                                    }
 
                                 if (nativePtr != IntPtr.Zero)
                                 {
@@ -1682,14 +1731,14 @@ namespace Ryujinx.Graphics.Metal
 
                                     if (inVertex)
                                     {
-                                        MTLTexture matched = MatchTextureType(mtlTexture, vIdx.Texture + (ulong)i, program.VertexTextureTypes);
+                                        MTLTexture matched = MatchTextureType(mtlTexture, vIdx.Texture + (ulong)i, program.VertexTextureTypes, program.VertexTextureIsFloat);
                                         bindings.VertexTextures.Add(new TextureResource(matched, vIdx.Texture + (ulong)i));
                                         renderStages |= MTLRenderStages.RenderStageVertex;
                                     }
 
                                     if (inFragment)
                                     {
-                                        MTLTexture matched = MatchTextureType(mtlTexture, fIdx.Texture + (ulong)i, program.FragmentTextureTypes);
+                                        MTLTexture matched = MatchTextureType(mtlTexture, fIdx.Texture + (ulong)i, program.FragmentTextureTypes, program.FragmentTextureIsFloat);
                                         bindings.FragmentTextures.Add(new TextureResource(matched, fIdx.Texture + (ulong)i));
                                         renderStages |= MTLRenderStages.RenderStageFragment;
                                     }
@@ -1955,7 +2004,7 @@ namespace Ryujinx.Graphics.Metal
                                     if (inMap)
                                     {
                                         MTLTexture matched = canMatchType
-                                            ? MatchTextureType(mtlTexture, mIdx.Texture, program.ComputeTextureTypes)
+                                            ? MatchTextureType(mtlTexture, mIdx.Texture, program.ComputeTextureTypes, program.ComputeTextureIsFloat)
                                             : mtlTexture;
                                         bindings.Textures.Add(new TextureResource(matched, mIdx.Texture));
                                     }
@@ -1972,7 +2021,7 @@ namespace Ryujinx.Graphics.Metal
                                 else if (inMap)
                                 {
                                     MTLTexture matched = canMatchType
-                                        ? MatchTextureType(_pipeline.DummyTexture, mIdx.Texture, program.ComputeTextureTypes)
+                                        ? MatchTextureType(_pipeline.DummyTexture, mIdx.Texture, program.ComputeTextureTypes, program.ComputeTextureIsFloat)
                                         : _pipeline.DummyTexture;
                                     bindings.Textures.Add(new TextureResource(matched, mIdx.Texture));
                                     if (segment.Type == ResourceType.TextureAndSampler)
@@ -2005,14 +2054,14 @@ namespace Ryujinx.Graphics.Metal
                                         MTLTexture mtlTexture = new MTLTexture(nativePtr);
                                         if (inMap)
                                         {
-                                            MTLTexture matched = MatchTextureType(mtlTexture, mIdx.Texture + (ulong)i, program.ComputeTextureTypes);
+                                            MTLTexture matched = MatchTextureType(mtlTexture, mIdx.Texture + (ulong)i, program.ComputeTextureTypes, program.ComputeTextureIsFloat);
                                             bindings.Textures.Add(new TextureResource(matched, mIdx.Texture + (ulong)i));
                                         }
                                         AddResource(nativePtr, MTLResourceUsage.Read, in bindings);
                                     }
                                     else if (inMap)
                                     {
-                                        MTLTexture matched = MatchTextureType(_pipeline.DummyTexture, mIdx.Texture + (ulong)i, program.ComputeTextureTypes);
+                                        MTLTexture matched = MatchTextureType(_pipeline.DummyTexture, mIdx.Texture + (ulong)i, program.ComputeTextureTypes, program.ComputeTextureIsFloat);
                                         bindings.Textures.Add(new TextureResource(matched, mIdx.Texture + (ulong)i));
                                     }
                                 }

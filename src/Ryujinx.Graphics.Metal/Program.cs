@@ -42,6 +42,27 @@ namespace Ryujinx.Graphics.Metal
         public readonly Dictionary<uint, MTLTextureType> FragmentTextureTypes;
         public readonly Dictionary<uint, MTLTextureType> ComputeTextureTypes;
 
+        // FIX: Metal debug validation also hard-asserts that the MSL texture
+        // element type matches the bound texture's pixel format, e.g. Cars 3
+        // crash "The pixel format (MTLPixelFormatX32_Stencil8) of the texture
+        // bound at index 2 is incompatible with the data type (MTLDataTypeFloat)
+        // of the texture parameter (fp_t_tcb_14 [[texture(0)]]).
+        // MTLPixelFormatX32_Stencil8 is compatible with the data type(s)
+        // (uint, ushort)". The guest legally samples a stencil-only view of a
+        // D32S8 depth-stencil buffer as a regular float texture, but Metal only
+        // allows reading stencil-only formats as uint/ushort - there is no
+        // float-typed view of a stencil plane (Apple: the X32_Stencil8 view
+        // "operates as a R8Uint texture"). GL/Vulkan tolerate this (undefined
+        // data, no crash); Metal must filter at bind time. These maps record
+        // whether each MSL [[texture(N)]] slot (N as assigned by MslBindingMap)
+        // is declared float/half-typed, parsed from the same SPIRV-Cross MSL
+        // output as *TextureTypes. Combined with the bound texture's pixel
+        // format, EncoderStateManager.MatchTextureType substitutes the float
+        // dummy when a stencil-only format is bound to a float-typed slot.
+        public readonly Dictionary<uint, bool> VertexTextureIsFloat;
+        public readonly Dictionary<uint, bool> FragmentTextureIsFloat;
+        public readonly Dictionary<uint, bool> ComputeTextureIsFloat;
+
         private HashTableSlim<PipelineUid, MTLRenderPipelineState> _graphicsPipelineCache;
         private MTLComputePipelineState? _computePipelineCache;
         private bool _firstBackgroundUse;
@@ -78,12 +99,15 @@ namespace Ryujinx.Graphics.Metal
                 {
                     case ShaderStage.Vertex:
                         VertexTextureTypes = BuildTextureTypeMap(shader.Code);
+                        VertexTextureIsFloat = BuildTextureIsFloatMap(shader.Code);
                         break;
                     case ShaderStage.Fragment:
                         FragmentTextureTypes = BuildTextureTypeMap(shader.Code);
+                        FragmentTextureIsFloat = BuildTextureIsFloatMap(shader.Code);
                         break;
                     case ShaderStage.Compute:
                         ComputeTextureTypes = BuildTextureTypeMap(shader.Code);
+                        ComputeTextureIsFloat = BuildTextureIsFloatMap(shader.Code);
                         break;
                 }
 
@@ -279,6 +303,36 @@ namespace Ryujinx.Graphics.Metal
                 for (int i = 0; i < count; i++)
                 {
                     map[index + (uint)i] = type;
+                }
+            }
+
+            return map;
+        }
+
+        // Parses whether each MSL [[texture(N)]] slot is declared with a
+        // float/half element type (true) or an integer type (false). The element
+        // type is the first template argument of the texture declaration, e.g.
+        // "texture2d<float>" -> float, "texture2d<uint, access::sample>" -> uint.
+        // Mirrors BuildTextureTypeMap's index/array expansion.
+        private static Dictionary<uint, bool> BuildTextureIsFloatMap(string msl)
+        {
+            Dictionary<uint, bool> map = new();
+
+            foreach (Match match in MslTextureDeclarationRegex.Matches(msl))
+            {
+                string args = match.Groups["args"].Value;
+                int comma = args.IndexOf(',');
+                string dataType = (comma < 0 ? args : args[..comma]).Trim();
+                bool isFloat = dataType is "float" or "half";
+
+                uint index = uint.Parse(match.Groups["index"].Value);
+                int count = match.Groups["array"].Success
+                    ? int.Parse(match.Groups["array"].Value.Trim('[', ']', ' '))
+                    : 1;
+
+                for (int i = 0; i < count; i++)
+                {
+                    map[index + (uint)i] = isFloat;
                 }
             }
 
