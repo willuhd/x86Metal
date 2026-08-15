@@ -18,14 +18,13 @@ Temporary Items
 .apdisk
 *.icloud
 
-# reference repos for Metal backend
+# project specific
 refs
-
-# run testing 
 test
+previous-project
 
-# global nuget symlinked to this project
-.nuget
+# Portable .NET SDK + CLI home + NuGet cache (kept in-tree, never committed)
+/dotnet
 
 # C# specifics
 obj

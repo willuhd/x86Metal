@@ -4,8 +4,12 @@ set -euo pipefail
 echo "x86Metal build pipeline by willuhd"
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+source "$ROOT/.agents/workflows/dotnet-env.sh"
+
 BUILD="$ROOT/test/build"
 PUBLISH="$BUILD/publish_x64"
+
+cd "$ROOT"
 
 echo "\n\n1. Restoring packages"
 echo "=====================\n"
@@ -29,8 +33,8 @@ echo "4. Headerpad workaround for libspirv-cross.dylib..."
 # Silk.NET.SPIRV.Cross.Native ships libspirv-cross.dylib without enough headerpad
 # for install_name_tool. Move it out, bundle, then copy back.
 # The rpath @executable_path/../Frameworks/ handles resolution at runtime.
-TMPDIR="$(mktemp -d)"
-cp "$PUBLISH/libspirv-cross.dylib" "$TMPDIR/"
+SPIRV_STASH="$(mktemp -d "${TMPDIR}/spirv-cross.XXXXXX")"
+cp "$PUBLISH/libspirv-cross.dylib" "$SPIRV_STASH/"
 rm "$PUBLISH/libspirv-cross.dylib"
 
 echo "\n\n5. Forming the .app bundle"
@@ -43,7 +47,7 @@ cd "$ROOT/distribution/macos"
     "$ROOT/distribution/macos/entitlements.xml"
 
 echo "\n\n6. Restoring libspirv-cross.dylib to Frameworks..."
-cp "$TMPDIR/libspirv-cross.dylib" "$BUILD/Ryujinx.app/Contents/Frameworks/"
-rm -rf "$TMPDIR"
+cp "$SPIRV_STASH/libspirv-cross.dylib" "$BUILD/Ryujinx.app/Contents/Frameworks/"
+rm -rf "$SPIRV_STASH"
 
 echo "Done: $BUILD/Ryujinx.app\n\n"

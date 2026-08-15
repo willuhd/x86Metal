@@ -1,4 +1,8 @@
 #!/bin/zsh
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+source "$ROOT/.agents/workflows/dotnet-env.sh"
 
 # Default all Metal validation flags ON
 export METAL_DEVICE_WRAPPER_TYPE=1
@@ -13,18 +17,18 @@ while [[ $# -gt 0 ]]; do
   case $1 in
     --game)
       shift
-      if [[ -n $1 ]]; then
+      if [[ -n ${1:-} ]]; then
         # If just a basename, resolve under test/games
         if [[ $1 == */* ]]; then
           game_path="$1"
         else
-          game_path="test/games/$1"
+          game_path="$ROOT/test/games/$1"
         fi
       fi
       ;;
     --flags)
       shift
-      while [[ -n $1 && $1 != --* ]]; do
+      while [[ -n ${1:-} && $1 != --* ]]; do
         flags_to_disable+=("$1")
         shift
       done
@@ -33,7 +37,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     *)
       # Unknown argument; if it's a file path, treat as game
-      if [[ -n $1 && $1 != --* ]]; then
+      if [[ -n ${1:-} && $1 != --* ]]; then
         game_path="$1"
       fi
       ;;
@@ -78,9 +82,21 @@ for flag in $flags_to_disable; do
   esac
 done
 
-args=()
+APP="$ROOT/test/build/Ryujinx.app/Contents/MacOS/Ryujinx"
+PORTABLE="$ROOT/test/build/portable"
+
+if [[ ! -x "$APP" ]]; then
+  echo "error: $APP not found. Run .agents/workflows/build.sh first." >&2
+  exit 1
+fi
+
+# Keep emulator data in-repo (same location AppDataManager already detects
+# when a portable/ folder sits next to the .app).
+mkdir -p "$PORTABLE"
+
+args=("--root-data-dir" "$PORTABLE")
 if [[ -n $game_path ]]; then
   args+=("--game" "$game_path")
 fi
 
-./test/build/Ryujinx.app/Contents/MacOS/Ryujinx $args
+"$APP" "${args[@]}"

@@ -1,6 +1,6 @@
 # Do **NOT** access external folders like `/tmp` or `~/.nuget`.
 - Instead of `/tmp` or `/dev`, use `./test/tmp`. 
-- Instead of `~/.nuget`, use `./.nuget` which is symlinked.
+- This project uses a custom portable dotnet installation in the `dotnet` folder. When unsure, look inside and reference `.agents/workflows/dotnet-env.sh`. Don't run commands that create files outside of this folder.
 
 # AGENTS.md
 - This file is prepended at the beginning of all conversations.
